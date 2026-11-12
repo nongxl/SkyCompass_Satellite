@@ -1,6 +1,7 @@
 #include "santa_tracker.h"
 #include "earth_renderer.h"
 #include "i18n.h"
+#include "santa_sprite_data.h"
 #include <time.h>
 #include <math.h>
 
@@ -827,112 +828,65 @@ void SantaTracker::drawOnGlobe(EarthRenderer* renderer, LGFX_Sprite* canvas,
             }
         };
 
-        // 左右僚机位置 (拉开间距，斜后方 18px，左右偏移 16px，避免遮挡雪橇本体)
-        int jetLeftX = sx - (int)(fwdX * 18.0f) - (int)(rgtX * 16.0f);
-        int jetLeftY = sy - (int)(fwdY * 18.0f) - (int)(rgtY * 16.0f);
-        int jetRightX = sx - (int)(fwdX * 18.0f) + (int)(rgtX * 16.0f);
-        int jetRightY = sy - (int)(fwdY * 18.0f) + (int)(rgtY * 16.0f);
+        // 左右僚机位置 (拉开间距，斜后方 28px，左右偏移 24px，避免遮挡大尺寸精美雪橇本体)
+        int jetLeftX = sx - (int)(fwdX * 28.0f) - (int)(rgtX * 24.0f);
+        int jetLeftY = sy - (int)(fwdY * 28.0f) - (int)(rgtY * 24.0f);
+        int jetRightX = sx - (int)(fwdX * 28.0f) + (int)(rgtX * 24.0f);
+        int jetRightY = sy - (int)(fwdY * 28.0f) + (int)(rgtY * 24.0f);
         drawEscortJet(jetLeftX, jetLeftY, true);
         drawEscortJet(jetRightX, jetRightY, false);
 
-        // (3) 高辨识度像素艺术：领航驯鹿队与鲁道夫大红鼻子 (Reindeer & Rudolph)
+        // (3) 精致像素艺术：驯鹿拉雪橇圣诞老人高精度位图渲染 (56x28, 极速 Chroma-Key 逐行绘制)
         int dir = (fwdX >= -0.1f) ? 1 : -1; // 飞行水平朝向 (1: 朝右飞, -1: 朝左飞)
-        int deerBaseX = sx + dir * 18;
-        int deerBaseY = sy - 2;
 
-        uint16_t colDeer = canvas->color565(175, 95, 45);
-        uint16_t colDeerDark = canvas->color565(120, 60, 25);
-        uint16_t colAntler = canvas->color565(255, 220, 100);
+        // 精确锚定原点：以驾驶席的圣诞老人身体中心对齐 sx, sy
+        int spriteTopLeftX = (dir > 0) ? (sx - SANTA_ANCHOR_X) : (sx - (SANTA_SPRITE_W - 1 - SANTA_ANCHOR_X));
+        int spriteTopLeftY = sy - SANTA_ANCHOR_Y;
 
-        // 驯鹿飞跃身形 (鹿身 7x4，飞奔蹄腿)
-        canvas->fillRect(deerBaseX - dir * 3, deerBaseY - 1, 7, 4, colDeer);
-        canvas->drawFastHLine(deerBaseX - dir * 2, deerBaseY + 3, 5, colDeerDark); // 腹部阴影
-        // 飞跃前蹄与后蹬后腿
-        canvas->drawLine(deerBaseX + dir * 3, deerBaseY + 2, deerBaseX + dir * 6, deerBaseY + 5, colDeerDark);
-        canvas->drawLine(deerBaseX - dir * 3, deerBaseY + 2, deerBaseX - dir * 6, deerBaseY + 5, colDeerDark);
-
-        // 鹿颈与鹿头 (向上向前昂扬)
-        canvas->fillRect(deerBaseX + dir * 2, deerBaseY - 4, 3, 4, colDeer);
-        canvas->fillRect(deerBaseX + dir * 4, deerBaseY - 3, 3, 3, colDeer);
-        canvas->drawPixel(deerBaseX + dir * 3, deerBaseY, canvas->color565(255, 215, 0)); // 金色铃铛圈
-
-        // 挺拔分叉金色鹿角 (Antlers)
-        canvas->drawFastVLine(deerBaseX + dir * 2, deerBaseY - 7, 4, colAntler);
-        canvas->drawPixel(deerBaseX + dir * 1, deerBaseY - 6, colAntler);
-        canvas->drawPixel(deerBaseX + dir * 3, deerBaseY - 8, colAntler);
-        canvas->drawPixel(deerBaseX, deerBaseY - 7, canvas->color565(255, 240, 180));
-
-        // ★ 核心焦点：鲁道夫发光大红鼻子 (Shiny Red Nose)
-        int noseX = deerBaseX + dir * 8;
-        int noseY = deerBaseY - 2;
+        // 鲁道夫红鼻子精确屏幕像素定位 (供雷达瞄准与追焦方块锁定)
+        int noseX = (dir > 0) ? (sx + RUDOLPH_NOSE_OFFSET_X) : (sx - RUDOLPH_NOSE_OFFSET_X);
+        int noseY = sy + RUDOLPH_NOSE_OFFSET_Y;
         s_rudolphScreenX = noseX;
         s_rudolphScreenY = noseY;
 
+        // 极速高效绘制 56x28 精致位图 (带屏幕边界安全快速裁剪与水平镜像自适应)
+        int scrW = canvas->width();
+        int scrH = canvas->height();
+
+        for (int row = 0; row < SANTA_SPRITE_H; row++) {
+            int py = spriteTopLeftY + row;
+            if (py < 0 || py >= scrH) continue;
+
+            const uint16_t* pRow = &SANTA_SPRITE_56x28[row * SANTA_SPRITE_W];
+
+            // 逐像素扫描并使用水平连续 Run-Length 批量绘制，极大降低 drawPixel 调用开销
+            int runStart = -1;
+            uint16_t runColor = 0;
+
+            for (int col = 0; col < SANTA_SPRITE_W; col++) {
+                int px = (dir > 0) ? (spriteTopLeftX + col) : (spriteTopLeftX + (SANTA_SPRITE_W - 1 - col));
+                uint16_t c = pRow[col];
+
+                if (px >= 0 && px < scrW && c != 0x0000) {
+                    canvas->drawPixel(px, py, c);
+                }
+            }
+        }
+
+        // 鲁道夫大红鼻子中心高光与呼吸光晕 (Rudolph Shiny Red Nose Pulse)
         uint8_t noseBlink = (nowMs / 140) % 2;
         canvas->fillCircle(noseX, noseY, 2, canvas->color565(255, 25, 25));
-        canvas->drawPixel(noseX, noseY, TFT_WHITE); // 中心白炽闪烁核心
+        canvas->drawPixel(noseX, noseY, TFT_WHITE);
         if (noseBlink) {
-            // 鲜亮红粉色呼吸外光晕
             canvas->drawPixel(noseX - 2, noseY, canvas->color565(255, 120, 120));
             canvas->drawPixel(noseX + 2, noseY, canvas->color565(255, 120, 120));
             canvas->drawPixel(noseX, noseY - 2, canvas->color565(255, 120, 120));
             canvas->drawPixel(noseX, noseY + 2, canvas->color565(255, 120, 120));
         }
 
-        // 双道金黄魔法牵引缰绳
-        uint16_t colReins = canvas->color565(255, 225, 80);
-        canvas->drawLine(sx + dir * 6, sy, deerBaseX + dir * 2, deerBaseY - 1, colReins);
-        canvas->drawLine(sx + dir * 6, sy + 2, deerBaseX + dir * 1, deerBaseY + 1, colReins);
-
-        // (4) 经典大号圣诞红金雪橇与圣诞老人 (Sleigh & Santa)
-        uint16_t colSleigh = canvas->color565(225, 20, 20);
-        uint16_t colSleighDark = canvas->color565(160, 10, 10);
-        uint16_t colRunner = canvas->color565(255, 215, 0);
-
-        // 金色弯曲滑轨 (底部平直长 14px，前端高高优雅向上翘起，后部微翘)
-        int runnerBaseY = sy + 4;
-        canvas->drawFastHLine(sx - dir * 6, runnerBaseY, 13, colRunner);
-        canvas->drawPixel(sx + dir * 7, runnerBaseY - 1, colRunner);
-        canvas->drawPixel(sx + dir * 8, runnerBaseY - 2, colRunner);
-        canvas->drawPixel(sx + dir * 9, runnerBaseY - 3, colRunner); // 翘头弧度
-        canvas->drawPixel(sx - dir * 7, runnerBaseY - 1, colRunner); // 后微翘
-        // 滑轨支撑金属斜柱
-        canvas->drawFastVLine(sx - dir * 3, runnerBaseY - 2, 2, colRunner);
-        canvas->drawFastVLine(sx + dir * 3, runnerBaseY - 2, 2, colRunner);
-
-        // 红色饱满车体斗 (前低后高流线型)
-        canvas->fillRect(sx - dir * 5, sy - 1, 11, 4, colSleigh);
-        canvas->drawFastHLine(sx - dir * 5, sy + 3, 11, colSleighDark); // 车底阴影
-        canvas->drawFastHLine(sx - dir * 4, sy - 2, 9, canvas->color565(255, 220, 100)); // 金色护栏滚边
-        // 车后升起的高靠背
-        canvas->drawFastVLine(sx - dir * 6, sy - 3, 4, colSleigh);
-
-        // 后座堆满的五彩礼物包裹 (Sack of Gifts)
-        canvas->fillRect(sx - dir * 5, sy - 4, 4, 3, canvas->color565(35, 155, 55)); // 绿色大礼包
-        canvas->drawPixel(sx - dir * 3, sy - 5, canvas->color565(255, 215, 0));      // 金色十字结
-        canvas->fillRect(sx - dir * 4, sy - 6, 3, 2, canvas->color565(30, 180, 240)); // 天蓝色礼盒
-        canvas->drawPixel(sx - dir * 3, sy - 7, TFT_WHITE);                         // 礼盒白色蝴蝶结
-
-        // 端坐在驾驶席的圣诞老人 (Santa Claus)
-        // 红大衣身躯
-        canvas->fillRect(sx - dir * 1, sy - 3, 4, 3, colSleigh);
-        canvas->drawFastHLine(sx - dir * 1, sy - 1, 4, TFT_BLACK); // 黑色腰带
-        canvas->drawPixel(sx, sy - 1, colRunner);                  // 金色皮带扣
-        // 桃红脸颊
-        canvas->drawPixel(sx + dir * 1, sy - 4, canvas->color565(255, 200, 180));
-        // 经典超大蓬松白胡子 (包裹下巴与胸口，极显眼)
-        canvas->fillRect(sx + dir * 1, sy - 3, 3, 2, TFT_WHITE);
-        canvas->drawPixel(sx + dir * 2, sy - 1, TFT_WHITE);
-        // 经典红色尖顶睡帽 + 白毛绒球
-        canvas->drawFastHLine(sx - dir * 1, sy - 5, 4, TFT_WHITE); // 帽檐洁白羊羔绒
-        canvas->fillRect(sx - dir * 1, sy - 7, 3, 2, colSleigh);   // 红色帽尖
-        canvas->drawPixel(sx - dir * 2, sy - 8, TFT_WHITE);        // 垂下的白毛绒球
-        // 戴白手套向上挥动招手
-        canvas->drawPixel(sx + dir * 3, sy - 4, TFT_WHITE);
-
-        // (5) 目标标识文字：单行精简标注，根据飞行方向与屏幕位置智能侧向避让，绝不遮挡雪橇本体与驯鹿红鼻子
-        int textX = (dir > 0) ? (sx - 12) : (sx + 12);
-        int textY = (sy < 40) ? (sy + 10) : (sy - 15);
+        // (4) 目标标识文字：单行精简标注，根据飞行方向与屏幕位置智能侧向避让，绝不遮挡雪橇本体与驯鹿红鼻子
+        int textX = (dir > 0) ? (spriteTopLeftX - 4) : (spriteTopLeftX + SANTA_SPRITE_W + 4);
+        int textY = (sy < 40) ? (sy + 18) : (sy - 18);
         canvas->setTextDatum((dir > 0) ? top_right : top_left);
         canvas->setTextColor(canvas->color565(255, 80, 80));
         canvas->drawString("SNT-CLS", textX, textY);

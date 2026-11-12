@@ -2131,8 +2131,6 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
     // - 大气层再入烧蚀段：底部的焦黑、炭化与铁锈红热烧蚀斑
     // - 太阳翼：深蓝偏黑高密度多晶硅电池面 + 撕裂折断处暗金边框
     // - 破水浪圈：青白相间的动态扩散水浪花
-    // - 水下幽暗阴影：深海暗青蓝色半透明阴影
-    // - 空间站舱体 Mir 标志红字：内敛和谐的苏联航天暗红，不突兀
     uint16_t colHullLit     = (_visualMode == 2) ? _display->color565(90, 210, 175)  : _display->color565(165, 182, 195);
     uint16_t colHullMid     = (_visualMode == 2) ? _display->color565(55, 160, 130)  : _display->color565(120, 135, 148);
     uint16_t colHullShade   = (_visualMode == 2) ? _display->color565(35, 115, 95)   : _display->color565(82, 95, 108);
@@ -2143,24 +2141,10 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
     uint16_t colBurnScorched= (_visualMode == 2) ? _display->color565(150, 40, 30)   : _display->color565(42, 32, 28);
     uint16_t colFoamBright  = (_visualMode == 2) ? _display->color565(180, 255, 235) : _display->color565(210, 238, 250);
     uint16_t colFoamShade   = (_visualMode == 2) ? _display->color565(70, 175, 155)  : _display->color565(75, 135, 170);
-    uint16_t colWaterShadow = (_visualMode == 2) ? _display->color565(8, 45, 38)     : _display->color565(6, 18, 30);
-    uint16_t colMirRed      = (_visualMode == 2) ? _display->color565(235, 60, 50)   : _display->color565(172, 48, 42);
 
     // 几何尺寸设定：出水主干长度 ~0.092，两级横向舱段/太阳翼构成严谨“干”字形
     const float stemLen = 0.092f;
     const float rModule = 0.010f; // 核心舱半宽
-
-    // (0) 水下半透明深海投影阴影 (Underwater Silhouette & Shadow)
-    // 顺着倾斜出水相反方位在水面下方延伸出空间站沉没主体的水下阴影轮廓
-    addQuad(-rModule * 1.5f, -0.065f, -0.002f,
-             rModule * 1.5f, -0.065f, -0.002f,
-             rModule * 1.2f,  0.000f, -0.001f,
-            -rModule * 1.2f,  0.000f, -0.001f, colWaterShadow);
-    // 水下折断沉没侧翼阴影
-    addQuad(-0.045f, -0.038f, -0.002f,
-            -rModule * 1.2f, -0.038f, -0.002f,
-            -rModule * 1.2f, -0.024f, -0.001f,
-            -0.045f, -0.024f, -0.001f, colWaterShadow);
 
     // (1) 出水处多边形浪花冲击台与飞溅白浪 (Foam Collar)
     addQuad(-0.024f, -0.008f, -0.002f,
@@ -2185,17 +2169,6 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
             -rModule, 0.000f,  rModule,
             -rModule, stemLen,  rModule,
             -rModule, stemLen, -rModule, colHullDark); // 左侧面
-
-    // 封闭顶部舱段横截面与底部入水横截面 (Cap the ends to prevent back-culling gaps)
-    addQuad(-rModule, stemLen, -rModule,
-             rModule, stemLen, -rModule,
-             rModule, stemLen,  rModule,
-            -rModule, stemLen,  rModule, colHullMid); // 顶部端面
-    addQuad(-rModule, 0.000f, -rModule,
-            -rModule, 0.000f,  rModule,
-             rModule, 0.000f,  rModule,
-             rModule, 0.000f, -rModule, colBurnScorched); // 底部水下封闭端面
-
     // 根部入水处的大气层高温严重烧蚀焦黑区 (占下半段 40%)
     addQuad(-rModule * 1.05f, 0.000f, -rModule * 1.05f,
              rModule * 1.05f, 0.000f, -rModule * 1.05f,
@@ -2246,15 +2219,6 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
             -barHalfW, sUpper - barHalfD,  0.008f,
             -barHalfW, sUpper + barHalfD,  0.008f,
             -barHalfW, sUpper + barHalfD, -0.005f, colHullDark);
-    // 上横臂左右封闭端面
-    addQuad(-barHalfW, sUpper - barHalfD, -0.005f,
-            -barHalfW, sUpper - barHalfD,  0.008f,
-            -barHalfW, sUpper + barHalfD,  0.008f,
-            -barHalfW, sUpper + barHalfD, -0.005f, colHullMid);
-    addQuad( barHalfW, sUpper - barHalfD,  0.008f,
-             barHalfW, sUpper - barHalfD, -0.005f,
-             barHalfW, sUpper + barHalfD, -0.005f,
-             barHalfW, sUpper + barHalfD,  0.008f, colHullMid);
 
     // (5) “干”字顶端：和平号标志性多向对接球形节点 (钛金属球体)
     float nodeX, nodeY, nodeZ;
@@ -2265,42 +2229,27 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
         _canvas->drawPixel((int)lroundf(nodeX), (int)lroundf(nodeY), colFoamBright);
     }
 
+    // 由远及近排序并绘制 3D 几何三角面片
+    for (int i = 1; i < triCount; i++) {
+        MirTri3D key = triBuf[i];
+        int j = i - 1;
+        while (j >= 0 && triBuf[j].zAvg > key.zAvg) {
+            triBuf[j + 1] = triBuf[j];
+            j--;
+        }
+        triBuf[j + 1] = key;
+    }
+    for (int i = 0; i < triCount; i++) {
+        const auto& t = triBuf[i];
+        _canvas->fillTriangle(t.x1, t.y1, t.x2, t.y2, t.x3, t.y3, t.color);
+    }
+
     // 绘制主轴与太阳翼的高光棱线，放大缩放后机械轮廓线条极为利落醒目
     float pStemTopX, pStemTopY, pStemTopZ;
     float pStemBotX, pStemBotY, pStemBotZ;
     if (projectMirPoint(-rModule, stemLen, rModule, pStemTopX, pStemTopY, pStemTopZ) &&
         projectMirPoint(-rModule, 0.000f,  rModule, pStemBotX, pStemBotY, pStemBotZ)) {
-        _canvas->drawLine((int)pStemBotX, (int)pStemBotY, (int)pStemTopX, (int)pStemTopY, colHullLit);
-    }
-
-    // (6) 在和平号核心舱受光主壁面（两横之间 s = 0.056 ~ 0.068）绘制 3D 贴合的红色 "Mir" 标志
-    // 确保在 3D 面片填充之后绘制，保证文字不被舱体自身遮盖
-    // 采用与舱体钛金属微融合的内敛苏联航天暗红，字母结构随舱体 3D 倾斜与视角旋转透视变换
-    auto addMirLetterStroke = [&](float u0, float s0, float u1, float s1) {
-        float x1, y1, z1, x2, y2, z2;
-        if (projectMirPoint(u0, s0, rModule + 0.001f, x1, y1, z1) &&
-            projectMirPoint(u1, s1, rModule + 0.001f, x2, y2, z2)) {
-            _canvas->drawLine((int)lroundf(x1), (int)lroundf(y1), (int)lroundf(x2), (int)lroundf(y2), colMirRed);
-        }
-    };
-
-    if (nz > 0.25f && _zoom >= 0.8f) {
-        // 字母 M (跨度 u: -0.0065 -> -0.0020, s: 0.057 -> 0.067)
-        addMirLetterStroke(-0.0065f, 0.057f, -0.0065f, 0.067f);
-        addMirLetterStroke(-0.0065f, 0.067f, -0.0042f, 0.061f);
-        addMirLetterStroke(-0.0042f, 0.061f, -0.0020f, 0.067f);
-        addMirLetterStroke(-0.0020f, 0.067f, -0.0020f, 0.057f);
-
-        // 字母 i (u: 0.0005, s: 0.057 -> 0.064 + 顶部点 0.0665)
-        addMirLetterStroke(0.0005f, 0.057f, 0.0005f, 0.064f);
-        float ix, iy, iz;
-        if (projectMirPoint(0.0005f, 0.0665f, rModule + 0.001f, ix, iy, iz)) {
-            _canvas->drawPixel((int)lroundf(ix), (int)lroundf(iy), colMirRed);
-        }
-
-        // 字母 r (u: 0.0030 -> 0.0065, s: 0.057 -> 0.064)
-        addMirLetterStroke(0.0030f, 0.057f, 0.0030f, 0.064f);
-        addMirLetterStroke(0.0030f, 0.062f, 0.0060f, 0.064f);
+        _canvas->drawLine((int)pStemBotX, (int)pStemBotY, (int)pStemTopX, (int)pStemTopY, TFT_WHITE);
     }
 
     // 水下残骸的深蓝微光呼吸反光 (强化海洋深邃感与神秘彩蛋感)
