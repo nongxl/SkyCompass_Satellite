@@ -15,3 +15,4 @@ plan.txt
 *.pdf
 m5stack*
 conversation_backup.jsonl
+scripts/*.geojson

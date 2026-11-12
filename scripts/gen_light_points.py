@@ -4,7 +4,6 @@ import os
 import math
 import random
 
-# Ensure Pillow is installed
 try:
     from PIL import Image
 except ImportError:
@@ -14,7 +13,7 @@ except ImportError:
     subprocess.check_call([sys.executable, "-m", "pip", "install", "pillow"])
     from PIL import Image
 
-def download_tiles():
+def get_tiles():
     # NASA GIBS VIIRS Black Marble Z=3 tiles (64 tiles in total, x:0..7, y:0..7)
     tile_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tiles_cache")
     if not os.path.exists(tile_dir):
@@ -24,41 +23,42 @@ def download_tiles():
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     
-    print("Downloading 64 tiles from NASA GIBS...")
     tiles = {}
+    missing_count = 0
     for y in range(8):
         for x in range(8):
-            url = f"https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/GoogleMapsCompatible_Level8/3/{y}/{x}.png"
             tile_path = os.path.join(tile_dir, f"tile_3_{y}_{x}.png")
-            
-            # Use cached tile if exists to save bandwidth
             if not os.path.exists(tile_path):
-                try:
+                missing_count += 1
+            tiles[(x, y)] = tile_path
+            
+    if missing_count > 0:
+        print(f"Downloading {missing_count} missing tiles from NASA GIBS...")
+        for y in range(8):
+            for x in range(8):
+                tile_path = tiles[(x, y)]
+                if not os.path.exists(tile_path):
+                    url = f"https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/GoogleMapsCompatible_Level8/3/{y}/{x}.png"
                     req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
                     with urllib.request.urlopen(req, context=ctx) as r:
                         with open(tile_path, "wb") as f:
                             f.write(r.read())
-                except Exception as e:
-                    print(f"Error downloading tile ({x}, {y}) from {url}: {e}")
-                    raise e
-            tiles[(x, y)] = tile_path
-    print("All 64 tiles are downloaded/ready.")
+                            
+    print("All 64 tiles are ready.")
     return tiles
 
-def assemble_and_sample(tiles):
-    # Assemble 64 tiles into a 2048x2048 master image
+def process_and_sample_lights(tiles):
     print("Assembling master image...")
     master = Image.new("RGB", (2048, 2048))
     for y in range(8):
         for x in range(8):
             tile_img = Image.open(tiles[(x, y)])
             master.paste(tile_img, (x * 256, y * 256))
-    
-    print("Sampling master pixels (high resolution)...")
-    lit_pixels = []
+            
+    print("Extracting illuminated pixels...")
     pixels = master.load()
+    candidates = []
     
-    # Scan every pixel in 2048x2048
     for py in range(2048):
         y_merc = py / 2048.0
         val = math.exp(2.0 * math.pi * (0.5 - y_merc))
@@ -71,139 +71,141 @@ def assemble_and_sample(tiles):
             
         for px in range(2048):
             lon = -180.0 + (px / 2048.0) * 360.0
-            
             r, g, b = pixels[px, py]
             brightness = int(0.299 * r + 0.587 * g + 0.114 * b)
-            
-            # Threshold filtering
-            if brightness > 15: # Lower threshold to capture dimmer regional centers
-                weight = float(brightness) ** 1.1
-                lit_pixels.append({
+            if brightness >= 18:
+                candidates.append({
                     'lat': lat,
                     'lon': lon,
-                    'weight': weight,
-                    'brightness': brightness
+                    'br': brightness,
+                    'px': px,
+                    'py': py
                 })
                 
-    print(f"Found {len(lit_pixels)} lit pixel candidates.")
+    print(f"Total candidate pixels with brightness >= 18: {len(candidates)}")
+    candidates.sort(key=lambda item: item['br'], reverse=True)
     
-    if not lit_pixels:
-        print("Warning: No light pollution detected in source tiles!")
-        return []
-        
-    random.seed(42) # Set seed for reproducible builds
+    # 2D suppression grid using flat boolean array
+    suppressed = bytearray(2048 * 2048)
     
-    # Stratified Bins definition for Z=3
-    tier1_cand = [p for p in lit_pixels if p['brightness'] >= 180]
-    tier2_cand = [p for p in lit_pixels if 80 <= p['brightness'] < 180]
-    tier3_cand = [p for p in lit_pixels if 35 <= p['brightness'] < 80]
-    tier4_cand = [p for p in lit_pixels if 15 <= p['brightness'] < 35]
+    # Tier 1: Top 500 Mega-Metropolitan Cores (Tokyo, Shanghai, NYC, London, Paris, etc.)
+    # Spatial suppression radius = 4 pixels (~40-50km) to eliminate jitter clustering
+    tier1 = []
+    for c in candidates:
+        if len(tier1) >= 500:
+            break
+        idx = c['py'] * 2048 + c['px']
+        if suppressed[idx]:
+            continue
+        tier1.append(c)
+        px, py = c['px'], c['py']
+        for dy in range(-4, 5):
+            for dx in range(-4, 5):
+                if dx*dx + dy*dy <= 16:
+                    nx, ny = px + dx, py + dy
+                    if 0 <= nx < 2048 and 0 <= ny < 2048:
+                        suppressed[ny * 2048 + nx] = 1
+                        
+    print(f"Tier 1 (Mega Metros) selected: {len(tier1)}, lowest brightness: {tier1[-1]['br']}")
     
-    print(f"Tiers - T1: {len(tier1_cand)}, T2: {len(tier2_cand)}, T3: {len(tier3_cand)}, T4: {len(tier4_cand)}")
+    # Tier 2: 1500 Major Cities & Regional Centers
+    # Suppression radius = 2 pixels (~20km)
+    tier2 = []
+    for c in candidates:
+        if len(tier2) >= 1500:
+            break
+        if c['br'] < 50:
+            break
+        idx = c['py'] * 2048 + c['px']
+        if suppressed[idx]:
+            continue
+        tier2.append(c)
+        px, py = c['px'], c['py']
+        for dy in range(-2, 3):
+            for dx in range(-2, 3):
+                if dx*dx + dy*dy <= 4:
+                    nx, ny = px + dx, py + dy
+                    if 0 <= nx < 2048 and 0 <= ny < 2048:
+                        suppressed[ny * 2048 + nx] = 1
+                        
+    print(f"Tier 2 (Major Cities) selected: {len(tier2)}, lowest brightness: {tier2[-1]['br']}")
     
-    def sample_without_replacement(candidates, k):
-        if len(candidates) <= k:
-            return candidates
-        keys = [-math.log(random.random()) / p['weight'] for p in candidates]
-        sorted_res = [x for _, x in sorted(zip(keys, candidates), key=lambda pair: pair[0])]
-        return sorted_res[:k]
-        
-    target_total = 12000
+    # Tier 3: 3000 Towns & Distributed Infrastructure
+    # Weighted reservoir sampling from remaining unsuppressed candidates
+    tier3_pool = []
+    for c in candidates:
+        idx = c['py'] * 2048 + c['px']
+        if not suppressed[idx] and c['br'] >= 18:
+            tier3_pool.append(c)
+            
+    print(f"Tier 3 candidate pool: {len(tier3_pool)}")
+    random.seed(42)
+    keys = [-math.log(random.random()) / (c['br'] ** 0.85) for c in tier3_pool]
+    sorted_t3 = [x for _, x in sorted(zip(keys, tier3_pool), key=lambda p: p[0])]
+    tier3 = sorted_t3[:3000]
+    print(f"Tier 3 (Towns & Roads) selected: {len(tier3)}")
     
-    # Step 1: Tier 1 -> Up to 300 points, 6 particles each
-    k1 = min(len(tier1_cand), 300)
-    s1 = sample_without_replacement(tier1_cand, k1)
-    p1 = len(s1) * 6
-    
-    # Step 2: Tier 2 -> Up to 1200 points, 3 particles each
-    k2 = min(len(tier2_cand), 1200)
-    s2 = sample_without_replacement(tier2_cand, k2)
-    p2 = len(s2) * 3
-    
-    # Step 3: Tier 3 -> Up to 2000 points, 2 particles each
-    k3 = min(len(tier3_cand), 2000)
-    s3 = sample_without_replacement(tier3_cand, k3)
-    p3 = len(s3) * 2
-    
-    # Step 4: Tier 4 -> Calculate remaining spots, 1 particle each
-    remaining = target_total - (p1 + p2 + p3)
-    k4 = min(len(tier4_cand), remaining)
-    s4 = sample_without_replacement(tier4_cand, k4)
-    p4 = len(s4)
-    
-    print(f"Skeleton selected - T1: {len(s1)}, T2: {len(s2)}, T3: {len(s3)}, T4: {len(s4)}")
-    
-    sampled_points = []
-    
-    # Helper to append particles with adaptive jitter
-    def append_particles(skeleton, fission_count, jitter):
-        for s in skeleton:
-            # 1. Real original point (always at center, zero drift)
-            sampled_points.append((s['lat'], s['lon']))
-            # 2. Split particles
-            for _ in range(fission_count - 1):
-                lat_jitter = s['lat'] + random.uniform(-jitter, jitter)
-                lon_jitter = s['lon'] + random.uniform(-jitter, jitter)
-                lat_jitter = max(-89.9, min(89.9, lat_jitter))
-                if lon_jitter > 180.0: lon_jitter -= 360.0
-                elif lon_jitter < -180.0: lon_jitter += 360.0
-                sampled_points.append((lat_jitter, lon_jitter))
-                
-    append_particles(s1, 6, 0.15)   # Tier 1: 0.15 degree jitter (tight urban glow ~16km)
-    append_particles(s2, 3, 0.08)   # Tier 2: 0.08 degree jitter (~9km)
-    append_particles(s3, 2, 0.04)   # Tier 3: 0.04 degree jitter (~4.5km)
-    append_particles(s4, 1, 0.0)    # Tier 4: No jitter (0.0 pixel, exact coordinates)
-    
-    # Pad if total count drifts slightly due to list sizing
-    while len(sampled_points) < target_total and s3:
-        s = random.choice(s3)
-        lat_jitter = s['lat'] + random.uniform(-0.04, 0.04)
-        lon_jitter = s['lon'] + random.uniform(-0.04, 0.04)
-        lat_jitter = max(-89.9, min(89.9, lat_jitter))
-        if lon_jitter > 180.0: lon_jitter -= 360.0
-        elif lon_jitter < -180.0: lon_jitter += 360.0
-        sampled_points.append((lat_jitter, lon_jitter))
-        
-    unique_candidates = len(set((s['lat'], s['lon']) for s in s1 + s2 + s3 + s4))
-    print(f"Sampled {len(sampled_points)} light pollution coordinates (from {unique_candidates} unique source skeleton pixels).")
-    return sampled_points
- 
-def write_header(points):
+    all_points = tier1 + tier2 + tier3
+    print(f"Total unified light points: {len(all_points)}")
+    return tier1, tier2, tier3
+
+def write_header(tier1, tier2, tier3):
     header_path = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
         "src", "core", "light_points_data.h"
     )
     
-    cpp_code = "#ifndef LIGHT_POINTS_DATA_H\n#define LIGHT_POINTS_DATA_H\n\n"
-    cpp_code += "struct LightPoint {\n"
-    cpp_code += "    float sinLat;\n"
-    cpp_code += "    float cosLat;\n"
-    cpp_code += "    float sinLon;\n"
-    cpp_code += "    float cosLon;\n"
-    cpp_code += "};\n\n"
-    cpp_code += f"const LightPoint light_points[] = {{\n"
+    all_points = tier1 + tier2 + tier3
     
-    lines = []
-    for p in points:
-        lat_rad = math.radians(p[0])
-        lon_rad = math.radians(p[1])
+    cpp_lines = [
+        "#ifndef LIGHT_POINTS_DATA_H",
+        "#define LIGHT_POINTS_DATA_H",
+        "",
+        "// Optimized Light Point dataset",
+        "// Tier 1 (0 .. 499): Mega Metropolitans with soft atmospheric halo",
+        "// Tier 2 (500 .. 1999): Major Cities with bright single-pixel sparkle",
+        "// Tier 3 (2000 .. 4999): Towns & Regional lights with soft single-pixel sparkle",
+        "",
+        "struct LightPoint {",
+        "    float sinLat;",
+        "    float cosLat;",
+        "    float sinLon;",
+        "    float cosLon;",
+        "};",
+        "",
+        "const LightPoint light_points[] = {"
+    ]
+    
+    pt_lines = []
+    for p in all_points:
+        lat_rad = math.radians(p['lat'])
+        lon_rad = math.radians(p['lon'])
         sin_lat = math.sin(lat_rad)
         cos_lat = math.cos(lat_rad)
         sin_lon = math.sin(lon_rad)
         cos_lon = math.cos(lon_rad)
-        lines.append(f"    {{{sin_lat:.6f}f, {cos_lat:.6f}f, {sin_lon:.6f}f, {cos_lon:.6f}f}}")
-    
-    cpp_code += ",\n".join(lines)
-    cpp_code += f"\n}};\n\nconst int light_points_count = {len(points)};\n\n#endif\n"
+        pt_lines.append(f"    {{{sin_lat:.6f}f, {cos_lat:.6f}f, {sin_lon:.6f}f, {cos_lon:.6f}f}}")
+        
+    cpp_lines.append(",\n".join(pt_lines))
+    cpp_lines.append("};")
+    cpp_lines.append("")
+    cpp_lines.append(f"const int light_tier1_count = {len(tier1)};")
+    cpp_lines.append(f"const int light_tier2_count = {len(tier1) + len(tier2)};")
+    cpp_lines.append(f"const int light_points_count = {len(all_points)};")
+    cpp_lines.append("")
+    cpp_lines.append("#endif")
+    cpp_lines.append("")
     
     with open(header_path, "w", encoding="utf-8") as f:
-        f.write(cpp_code)
-    print(f"Successfully generated: {header_path} with {len(points)} points.")
+        f.write("\n".join(cpp_lines))
+        
+    print(f"Successfully generated {header_path} with {len(all_points)} clustered points.")
 
 if __name__ == "__main__":
     try:
-        tiles = download_tiles()
-        points = assemble_and_sample(tiles)
-        write_header(points)
+        tiles = get_tiles()
+        tier1, tier2, tier3 = process_and_sample_lights(tiles)
+        write_header(tier1, tier2, tier3)
     except Exception as e:
-        print(f"Execution failed: {e}")
+        import traceback
+        traceback.print_exc()

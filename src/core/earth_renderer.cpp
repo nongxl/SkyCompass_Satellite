@@ -1564,11 +1564,37 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
     std::uint16_t* buffer = (std::uint16_t*)_canvas->getBuffer();
     if (!buffer) return;
 
-    // 快进时采用步长 2 + 1.25x 亮度能量守恒补偿，省去 50% 投影开销且夜景璀璨感无损
-    const int step = _isFastForwarding ? 2 : 1;
-    const float ffBoost = _isFastForwarding ? 6.25f : 5.0f; // (1 / 0.20) * (1.25 or 1.0)
+    // 优化后灯光点位已聚类为 5000 个高质量真实核心（消除散点冗余，运算量直降近 60%）
+    // 时间机器调整期间始终全采样，夜景保持完整精细不闪烁
+    const float ffBoost = 5.0f;
 
-    for (int i = 0; i < light_points_count; i += step) {
+    auto blendLight = [&](int px, int py, float factor, uint16_t maxR, uint16_t maxG, uint16_t maxB) {
+        if (px >= 0 && px < width && py >= 0 && py < height) {
+            int idx = py * width + px;
+            uint16_t cur565 = __builtin_bswap16(buffer[idx]);
+
+            uint16_t r5 = (cur565 >> 11) & 0x1F;
+            uint16_t g6 = (cur565 >> 5) & 0x3F;
+            uint16_t b5 = cur565 & 0x1F;
+
+            uint16_t dr5 = (uint16_t)(maxR * factor);
+            uint16_t dg6 = (uint16_t)(maxG * factor);
+            uint16_t db5 = (uint16_t)(maxB * factor);
+
+            r5 = (r5 + dr5 > 31) ? 31 : (r5 + dr5);
+            g6 = (g6 + dg6 > 63) ? 63 : (g6 + dg6);
+            b5 = (b5 + db5 > 31) ? 31 : (b5 + db5);
+
+            if (r5 >= 28 && g6 >= 56) {
+                uint16_t extraB = (uint16_t)(3 * factor);
+                b5 = (b5 + extraB > 31) ? 31 : (b5 + extraB);
+            }
+
+            buffer[idx] = __builtin_bswap16((r5 << 11) | (g6 << 5) | b5);
+        }
+    };
+
+    for (int i = 0; i < light_points_count; i++) {
         float sin_lat = light_points[i].sinLat;
         float cos_lat = light_points[i].cosLat;
         float sin_lon = light_points[i].sinLon;
@@ -1606,28 +1632,20 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
                     if (factor > 1.0f) factor = 1.0f;
                     if (factor < 0.0f) factor = 0.0f;
 
-                    int idx = outY * width + outX;
-                    uint16_t cur565 = __builtin_bswap16(buffer[idx]);
-
-                    uint16_t r5 = (cur565 >> 11) & 0x1F;
-                    uint16_t g6 = (cur565 >> 5) & 0x3F;
-                    uint16_t b5 = cur565 & 0x1F;
-
-                    uint16_t dr5 = (uint16_t)(7 * factor);
-                    uint16_t dg6 = (uint16_t)(9 * factor);
-                    uint16_t db5 = (uint16_t)(1.5f * factor);
-
-                    r5 = (r5 + dr5 > 31) ? 31 : (r5 + dr5);
-                    g6 = (g6 + dg6 > 63) ? 63 : (g6 + dg6);
-                    b5 = (b5 + db5 > 31) ? 31 : (b5 + db5);
-
-                    if (r5 >= 28 && g6 >= 56) {
-                        uint16_t extraB = (uint16_t)(3 * factor);
-                        b5 = (b5 + extraB > 31) ? 31 : (b5 + extraB);
+                    if (i < light_tier1_count) {
+                        // Tier 1: 超大都会核心（耀眼白炽核心 + 十字柔光晕）
+                        blendLight(outX, outY, factor, 10, 13, 4);
+                        blendLight(outX + 1, outY, factor * 0.45f, 5, 6, 2);
+                        blendLight(outX - 1, outY, factor * 0.45f, 5, 6, 2);
+                        blendLight(outX, outY + 1, factor * 0.45f, 5, 6, 2);
+                        blendLight(outX, outY - 1, factor * 0.45f, 5, 6, 2);
+                    } else if (i < light_tier2_count) {
+                        // Tier 2: 主要城市中心（明亮单像素）
+                        blendLight(outX, outY, factor, 7, 9, 2);
+                    } else {
+                        // Tier 3: 中小城镇与道路网络（柔和单像素）
+                        blendLight(outX, outY, factor, 5, 6, 1);
                     }
-
-                    uint16_t new565 = (r5 << 11) | (g6 << 5) | b5;
-                    buffer[idx] = __builtin_bswap16(new565);
                 }
             }
         }
