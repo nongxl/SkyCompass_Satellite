@@ -173,19 +173,28 @@ void SantaTracker::computeInterpolatedPosition(double continuousSimTime, double 
     Waypoint wp1 = s_globalWaypoints[segIdx];
     Waypoint wp2 = s_globalWaypoints[segIdx + 1];
 
-    // 若用户定位有效，动态将用户坐标织入经度最为接近的航段中，确保雪橇飞经用户头顶
+    // 若用户定位有效，动态将用户坐标织入经度最为接近的航段中，确保雪橇飞经用户头顶并送达礼物
     if (userValid && userLat <= 90.0) {
         float userNormLon = (float)userLon;
+
+        // 计算用户与该航段两个端点的大圆经度差
         float dLon1 = fabs(wp1.lon - userNormLon);
         if (dLon1 > 180.0f) dLon1 = 360.0f - dLon1;
         float dLon2 = fabs(wp2.lon - userNormLon);
         if (dLon2 > 180.0f) dLon2 = 360.0f - dLon2;
 
-        if (dLon1 < 45.0f && dLon2 < 45.0f) {
-            // 在此航段正中动态插入用户经纬度插值权重
+        // 航段中点经度差 (判定该航段是否为全球巡航中经过用户的最佳航段)
+        float midLon = (wp1.lon + wp2.lon) * 0.5f;
+        float dMidLon = fabs(midLon - userNormLon);
+        if (dMidLon > 180.0f) dMidLon = 360.0f - dMidLon;
+
+        if (dMidLon < 35.0f || (dLon1 < 45.0f && dLon2 < 45.0f)) {
+            // 平滑将航段中段拉向用户坐标 (使用钟形曲线在航段中点 t=0.5 处 100% 汇聚到用户上空)
             float bellWeight = sinf(localT * (float)M_PI);
-            wp1.lat = wp1.lat * (1.0f - bellWeight * 0.45f) + (float)userLat * (bellWeight * 0.45f);
-            wp2.lat = wp2.lat * (1.0f - bellWeight * 0.45f) + (float)userLat * (bellWeight * 0.45f);
+            wp1.lat = wp1.lat * (1.0f - bellWeight) + (float)userLat * bellWeight;
+            wp1.lon = wp1.lon * (1.0f - bellWeight) + userNormLon * bellWeight;
+            wp2.lat = wp2.lat * (1.0f - bellWeight) + (float)userLat * bellWeight;
+            wp2.lon = wp2.lon * (1.0f - bellWeight) + userNormLon * bellWeight;
         }
     }
 
@@ -859,10 +868,6 @@ void SantaTracker::drawOnGlobe(EarthRenderer* renderer, LGFX_Sprite* canvas,
 
             const uint16_t* pRow = &SANTA_SPRITE_56x28[row * SANTA_SPRITE_W];
 
-            // 逐像素扫描并使用水平连续 Run-Length 批量绘制，极大降低 drawPixel 调用开销
-            int runStart = -1;
-            uint16_t runColor = 0;
-
             for (int col = 0; col < SANTA_SPRITE_W; col++) {
                 int px = (dir > 0) ? (spriteTopLeftX + col) : (spriteTopLeftX + (SANTA_SPRITE_W - 1 - col));
                 uint16_t c = pRow[col];
@@ -884,10 +889,10 @@ void SantaTracker::drawOnGlobe(EarthRenderer* renderer, LGFX_Sprite* canvas,
             canvas->drawPixel(noseX, noseY + 2, canvas->color565(255, 120, 120));
         }
 
-        // (4) 目标标识文字：单行精简标注，根据飞行方向与屏幕位置智能侧向避让，绝不遮挡雪橇本体与驯鹿红鼻子
-        int textX = (dir > 0) ? (spriteTopLeftX - 4) : (spriteTopLeftX + SANTA_SPRITE_W + 4);
-        int textY = (sy < 40) ? (sy + 18) : (sy - 18);
-        canvas->setTextDatum((dir > 0) ? top_right : top_left);
+        // (4) 目标标识文字：放置在驯鹿正前方安全距离，彻底避免遮挡雪橇、驯鹿与斜后方的护航军机
+        int textX = (dir > 0) ? (noseX + 6) : (noseX - 6);
+        int textY = noseY - 4;
+        canvas->setTextDatum((dir > 0) ? top_left : top_right);
         canvas->setTextColor(canvas->color565(255, 80, 80));
         canvas->drawString("SNT-CLS", textX, textY);
     }
