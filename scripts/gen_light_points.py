@@ -14,7 +14,6 @@ except ImportError:
     from PIL import Image
 
 def get_tiles():
-    # NASA GIBS VIIRS Black Marble Z=3 tiles (64 tiles in total, x:0..7, y:0..7)
     tile_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tiles_cache")
     if not os.path.exists(tile_dir):
         os.makedirs(tile_dir)
@@ -73,7 +72,8 @@ def process_and_sample_lights(tiles):
             lon = -180.0 + (px / 2048.0) * 360.0
             r, g, b = pixels[px, py]
             brightness = int(0.299 * r + 0.587 * g + 0.114 * b)
-            if brightness >= 18:
+            # Threshold >= 35: eliminates muddy background noise, preserves deep black space
+            if brightness >= 35:
                 candidates.append({
                     'lat': lat,
                     'lon': lon,
@@ -82,71 +82,28 @@ def process_and_sample_lights(tiles):
                     'py': py
                 })
                 
-    print(f"Total candidate pixels with brightness >= 18: {len(candidates)}")
-    candidates.sort(key=lambda item: item['br'], reverse=True)
+    print(f"Total clear candidate pixels (br >= 35): {len(candidates)}")
     
-    # 2D suppression grid using flat boolean array
-    suppressed = bytearray(2048 * 2048)
+    # Tier 1: All natural mega metro cores (brightness >= 160)
+    # Retain natural contiguous clustering of metropolitan areas (Tokyo Bay, Yangtze Delta, Pearl River Delta, etc.)
+    tier1 = [c for c in candidates if c['br'] >= 160]
+    print(f"Tier 1 (Mega Metro Cores, natural clusters): {len(tier1)}")
     
-    # Tier 1: Top 500 Mega-Metropolitan Cores (Tokyo, Shanghai, NYC, London, Paris, etc.)
-    # Spatial suppression radius = 4 pixels (~40-50km) to eliminate jitter clustering
-    tier1 = []
-    for c in candidates:
-        if len(tier1) >= 500:
-            break
-        idx = c['py'] * 2048 + c['px']
-        if suppressed[idx]:
-            continue
-        tier1.append(c)
-        px, py = c['px'], c['py']
-        for dy in range(-4, 5):
-            for dx in range(-4, 5):
-                if dx*dx + dy*dy <= 16:
-                    nx, ny = px + dx, py + dy
-                    if 0 <= nx < 2048 and 0 <= ny < 2048:
-                        suppressed[ny * 2048 + nx] = 1
-                        
-    print(f"Tier 1 (Mega Metros) selected: {len(tier1)}, lowest brightness: {tier1[-1]['br']}")
-    
-    # Tier 2: 1500 Major Cities & Regional Centers
-    # Suppression radius = 2 pixels (~20km)
-    tier2 = []
-    for c in candidates:
-        if len(tier2) >= 1500:
-            break
-        if c['br'] < 50:
-            break
-        idx = c['py'] * 2048 + c['px']
-        if suppressed[idx]:
-            continue
-        tier2.append(c)
-        px, py = c['px'], c['py']
-        for dy in range(-2, 3):
-            for dx in range(-2, 3):
-                if dx*dx + dy*dy <= 4:
-                    nx, ny = px + dx, py + dy
-                    if 0 <= nx < 2048 and 0 <= ny < 2048:
-                        suppressed[ny * 2048 + nx] = 1
-                        
-    print(f"Tier 2 (Major Cities) selected: {len(tier2)}, lowest brightness: {tier2[-1]['br']}")
-    
-    # Tier 3: 3000 Towns & Distributed Infrastructure
-    # Weighted reservoir sampling from remaining unsuppressed candidates
-    tier3_pool = []
-    for c in candidates:
-        idx = c['py'] * 2048 + c['px']
-        if not suppressed[idx] and c['br'] >= 18:
-            tier3_pool.append(c)
-            
-    print(f"Tier 3 candidate pool: {len(tier3_pool)}")
+    # Tier 2: 2800 Major Cities & Regional Centers from (75 <= br < 160)
+    t2_pool = [c for c in candidates if 75 <= c['br'] < 160]
     random.seed(42)
-    keys = [-math.log(random.random()) / (c['br'] ** 0.85) for c in tier3_pool]
-    sorted_t3 = [x for _, x in sorted(zip(keys, tier3_pool), key=lambda p: p[0])]
-    tier3 = sorted_t3[:3000]
-    print(f"Tier 3 (Towns & Roads) selected: {len(tier3)}")
+    keys2 = [-math.log(random.random()) / (c['br'] ** 1.0) for c in t2_pool]
+    tier2 = [x for _, x in sorted(zip(keys2, t2_pool), key=lambda p: p[0])][:2800]
+    print(f"Tier 2 (Major Cities): {len(tier2)}")
+    
+    # Tier 3: 2800 Towns & Connected Corridors from (35 <= br < 75)
+    t3_pool = [c for c in candidates if 35 <= c['br'] < 75]
+    keys3 = [-math.log(random.random()) / (c['br'] ** 0.9) for c in t3_pool]
+    tier3 = [x for _, x in sorted(zip(keys3, t3_pool), key=lambda p: p[0])][:2800]
+    print(f"Tier 3 (Clear Towns): {len(tier3)}")
     
     all_points = tier1 + tier2 + tier3
-    print(f"Total unified light points: {len(all_points)}")
+    print(f"Total structured light points: {len(all_points)}")
     return tier1, tier2, tier3
 
 def write_header(tier1, tier2, tier3):
@@ -161,10 +118,10 @@ def write_header(tier1, tier2, tier3):
         "#ifndef LIGHT_POINTS_DATA_H",
         "#define LIGHT_POINTS_DATA_H",
         "",
-        "// Optimized Light Point dataset",
-        "// Tier 1 (0 .. 499): Mega Metropolitans with soft atmospheric halo",
-        "// Tier 2 (500 .. 1999): Major Cities with bright single-pixel sparkle",
-        "// Tier 3 (2000 .. 4999): Towns & Regional lights with soft single-pixel sparkle",
+        "// High-Dynamic-Range Light Point dataset",
+        f"// Tier 1 (0 .. {len(tier1)-1}): Natural Mega-Metropolitan Clusters (Incandescent White Core & Warm Bloom)",
+        f"// Tier 2 ({len(tier1)} .. {len(tier1)+len(tier2)-1}): Major Cities (Bright Warm-White Sparkle)",
+        f"// Tier 3 ({len(tier1)+len(tier2)} .. {len(all_points)-1}): Crisp Towns & Corridors (Amber Sparkle)",
         "",
         "struct LightPoint {",
         "    float sinLat;",
@@ -199,7 +156,7 @@ def write_header(tier1, tier2, tier3):
     with open(header_path, "w", encoding="utf-8") as f:
         f.write("\n".join(cpp_lines))
         
-    print(f"Successfully generated {header_path} with {len(all_points)} clustered points.")
+    print(f"Successfully generated {header_path} with {len(all_points)} points.")
 
 if __name__ == "__main__":
     try:

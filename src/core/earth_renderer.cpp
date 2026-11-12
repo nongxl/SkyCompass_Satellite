@@ -1564,11 +1564,11 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
     std::uint16_t* buffer = (std::uint16_t*)_canvas->getBuffer();
     if (!buffer) return;
 
-    // 优化后灯光点位已聚类为 5000 个高质量真实核心（消除散点冗余，运算量直降近 60%）
+    // 高动态范围（HDR）真实都会城市夜景：分层白炽核心、柔光微晕、清晰星罗城镇
     // 时间机器调整期间始终全采样，夜景保持完整精细不闪烁
     const float ffBoost = 5.0f;
 
-    auto blendLight = [&](int px, int py, float factor, uint16_t maxR, uint16_t maxG, uint16_t maxB) {
+    auto blendLight = [&](int px, int py, float factor, uint16_t addR, uint16_t addG, uint16_t addB) {
         if (px >= 0 && px < width && py >= 0 && py < height) {
             int idx = py * width + px;
             uint16_t cur565 = __builtin_bswap16(buffer[idx]);
@@ -1577,16 +1577,17 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
             uint16_t g6 = (cur565 >> 5) & 0x3F;
             uint16_t b5 = cur565 & 0x1F;
 
-            uint16_t dr5 = (uint16_t)(maxR * factor);
-            uint16_t dg6 = (uint16_t)(maxG * factor);
-            uint16_t db5 = (uint16_t)(maxB * factor);
+            uint16_t dr5 = (uint16_t)(addR * factor);
+            uint16_t dg6 = (uint16_t)(addG * factor);
+            uint16_t db5 = (uint16_t)(addB * factor);
 
             r5 = (r5 + dr5 > 31) ? 31 : (r5 + dr5);
             g6 = (g6 + dg6 > 63) ? 63 : (g6 + dg6);
             b5 = (b5 + db5 > 31) ? 31 : (b5 + db5);
 
-            if (r5 >= 28 && g6 >= 56) {
-                uint16_t extraB = (uint16_t)(3 * factor);
+            // 当红绿通道进入饱和高光区时，自适应注入蓝色产生璀璨夺目的白炽核心（Incandescent White-Hot）
+            if (r5 >= 25 && g6 >= 50) {
+                uint16_t extraB = (uint16_t)(10 * factor);
                 b5 = (b5 + extraB > 31) ? 31 : (b5 + extraB);
             }
 
@@ -1633,18 +1634,18 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
                     if (factor < 0.0f) factor = 0.0f;
 
                     if (i < light_tier1_count) {
-                        // Tier 1: 超大都会核心（耀眼白炽核心 + 十字柔光晕）
-                        blendLight(outX, outY, factor, 10, 13, 4);
-                        blendLight(outX + 1, outY, factor * 0.45f, 5, 6, 2);
-                        blendLight(outX - 1, outY, factor * 0.45f, 5, 6, 2);
-                        blendLight(outX, outY + 1, factor * 0.45f, 5, 6, 2);
-                        blendLight(outX, outY - 1, factor * 0.45f, 5, 6, 2);
+                        // Tier 1: 超大都会核心（纯白白炽核心 + 十字暖金光晕，都会群连绵璀璨）
+                        blendLight(outX, outY, factor, 28, 56, 18);
+                        blendLight(outX + 1, outY, factor * 0.40f, 10, 16, 4);
+                        blendLight(outX - 1, outY, factor * 0.40f, 10, 16, 4);
+                        blendLight(outX, outY + 1, factor * 0.40f, 10, 16, 4);
+                        blendLight(outX, outY - 1, factor * 0.40f, 10, 16, 4);
                     } else if (i < light_tier2_count) {
-                        // Tier 2: 主要城市中心（明亮单像素）
-                        blendLight(outX, outY, factor, 7, 9, 2);
+                        // Tier 2: 主要城市中心（明亮清澈暖白金）
+                        blendLight(outX, outY, factor, 20, 38, 10);
                     } else {
-                        // Tier 3: 中小城镇与道路网络（柔和单像素）
-                        blendLight(outX, outY, factor, 5, 6, 1);
+                        // Tier 3: 中小城镇与交通网络（清亮暖金星火，深邃夜色背景无浑浊噪点）
+                        blendLight(outX, outY, factor, 14, 24, 5);
                     }
                 }
             }
