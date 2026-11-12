@@ -1440,11 +1440,12 @@ void EarthRenderer::drawFocusSightLineAndShadow(double centerLat, double centerL
             // 日影方向 = 太阳反方向 (Sun Azimuth + 180deg)
             float shadowAzRad = sunAzRad + (float)M_PI;
 
-            // 动态调节水滴阴影大头针的伸展长度 (正午短，早晚长)
-            float clampEl = sunElDeg < 5.0f ? 5.0f : sunElDeg;
-            float d_dist = 0.12f / tanf(clampEl * (float)DEG_TO_RAD);
-            if (d_dist < 0.06f) d_dist = 0.06f; // 正午短水滴 (~8-10px)
-            if (d_dist > 0.25f) d_dist = 0.25f; // 早晚长水滴 (~25-30px)
+            // 动态调节水滴阴影大头针的伸展长度 (正午紧凑精致，早晚适度延伸，指数阻尼衰减杜绝过长)
+            float sinEl = sin_sunEl > 0.0f ? sin_sunEl : 0.0f;
+            float eveningFactor = 1.0f - sinEl; // 正午=0，傍晚/早晨趋近1
+            // 采用平滑指数阻尼压缩曲线：正午基础长度 0.045 弧度 (~5px)，傍晚斜射最大增加 0.045 弧度
+            float damping = 1.0f - expf(-1.8f * eveningFactor);
+            float d_dist = 0.045f + 0.045f * damping;
 
             float shLatR = uLatR + d_dist * cosf(shadowAzRad);
             float shLonR = uLonR + (d_dist * sinf(shadowAzRad)) / cosf(uLatR);
@@ -1469,6 +1470,11 @@ void EarthRenderer::drawFocusSightLineAndShadow(double centerLat, double centerL
                             dy = 0.0f;
                             len = 5.0f;
                         }
+                    } else if (len > 11.0f) {
+                        // 傍晚阴影硬上限平滑钳制在 11 像素，杜绝在低太阳角下拖出夸张长影
+                        dx = (dx / len) * 11.0f;
+                        dy = (dy / len) * 11.0f;
+                        len = 11.0f;
                     }
 
                     // 水滴形阴影大头针的法线向量
@@ -1564,7 +1570,7 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
     std::uint16_t* buffer = (std::uint16_t*)_canvas->getBuffer();
     if (!buffer) return;
 
-    // 经典 NASA Black Marble 暖金琥珀色夜景（纯正暖金光辉、单像素点阵、彻底杜绝白雪感）
+    // 经典 NASA Black Marble 暖金琥珀底色 + 璀璨都会白炽核心（消除泛绿，最繁华都会具备耀眼白光）
     // 时间机器调整期间始终全采样，夜景保持完整精细不闪烁
     const float ffBoost = 5.0f;
 
@@ -1585,9 +1591,9 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
             g6 = (g6 + dg6 > 63) ? 63 : (g6 + dg6);
             b5 = (b5 + db5 > 31) ? 31 : (b5 + db5);
 
-            // 仅在特大城市中心极端饱和重叠时，才微调极少量微白炽，其余保持浓郁纯金黄
-            if (r5 >= 30 && g6 >= 58) {
-                uint16_t extraB = (uint16_t)(2.0f * factor);
+            // 当红与绿均进入高光区时，自适应注入高光白炽溢出，产生耀眼的白光核心（White-hot Core）
+            if (r5 >= 27 && g6 >= 50) {
+                uint16_t extraB = (uint16_t)(7.0f * factor);
                 b5 = (b5 + extraB > 31) ? 31 : (b5 + extraB);
             }
 
@@ -1635,14 +1641,14 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
 
                     // 严谨采用单像素点阵绘制（绝不做十字邻域漫射，彻底避免大面积像素粘连成雪块）
                     if (i < light_tier1_count) {
-                        // Tier 1: 璀璨黄金都会核心（高纯度黄金色调）
-                        blendLight(outX, outY, factor, 26, 42, 2);
+                        // Tier 1: 最璀璨的超级大都会核心（耀眼白炽强光，R=30, G=54, B=14）
+                        blendLight(outX, outY, factor, 30, 54, 14);
                     } else if (i < light_tier2_count) {
-                        // Tier 2: 暖金大中城市
-                        blendLight(outX, outY, factor, 19, 30, 1);
+                        // Tier 2: 暖金通透的大中城市（清透香槟金，R=22, G=36, B=5，中和背景绿感）
+                        blendLight(outX, outY, factor, 22, 36, 5);
                     } else {
-                        // Tier 3: 温暖琥珀金城镇星火
-                        blendLight(outX, outY, factor, 14, 20, 0);
+                        // Tier 3: 温暖星火城镇（温润金星，R=16, G=24, B=2）
+                        blendLight(outX, outY, factor, 16, 24, 2);
                     }
                 }
             }
