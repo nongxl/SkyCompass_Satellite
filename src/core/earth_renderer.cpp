@@ -201,6 +201,49 @@ bool EarthRenderer::projectOrthographic(double lat, double lon, double alt, doub
     return true;
 }
 
+bool EarthRenderer::projectUnit3D(float px, float py, float pz, double centerLat, double centerLon, float& outX, float& outY, float& outZ) {
+    if (centerLat != _cachedCenterLat || centerLon != _cachedCenterLon) {
+        updateFrameConstants(centerLat, centerLon);
+    }
+
+    float r = (float)_earthRadius;
+    float term2 = px * _cosCLon + py * _sinCLon;
+    float proj_x = r * (py * _cosCLon - px * _sinCLon);
+    float proj_y = r * (_cosCLat * pz - _sinCLat * term2);
+    float proj_z = r * (_sinCLat * pz + _cosCLat * term2);
+
+    float z_temp = proj_z - _cameraFocusR;
+    float z_pitched = proj_y * _sinPitch + z_temp * _cosPitch;
+    float y_pitched = proj_y * _cosPitch - z_temp * _sinPitch;
+    float z_actual = z_pitched + _cameraFocusR;
+
+    bool visible = true;
+    if (z_actual < _zLimit) {
+        float center_y_pitched = _cameraFocusR * _sinPitch;
+        float dy = y_pitched - center_y_pitched;
+        float distSq = proj_x * proj_x + dy * dy;
+        if (distSq < r * r) {
+            visible = false;
+            float dist = sqrtf(distSq);
+            if (dist > 0.001f) {
+                float scale = r / dist;
+                proj_x *= scale;
+                y_pitched = center_y_pitched + dy * scale;
+            }
+        } else if (z_actual < _zLimit - 0.55f * r) {
+            visible = false;
+        }
+    }
+
+    float rotatedX = proj_x * _cosRoll - y_pitched * _sinRoll;
+    float rotatedY = proj_x * _sinRoll + y_pitched * _cosRoll;
+
+    outX = (float)(_centerX + _centerOffsetX) + rotatedX;
+    outY = (float)(_centerY + _centerOffsetY) - rotatedY;
+    outZ = z_actual;
+    return visible;
+}
+
 bool EarthRenderer::projectInertial(float tx, float ty, float tz, float cosPsi, float sinPsi, int& outX, int& outY, bool* outInShadow) const {
     float rSq = tx * tx + ty * ty + tz * tz;
     if (!(rSq > 1000.0f && rSq < 1e18f)) return false;
@@ -671,10 +714,15 @@ void EarthRenderer::drawEarth(double centerLat, double centerLon, double userLat
         }
     }
     
+    // Draw 3D North Pole Ice Cap & Village Base during December Christmas Easter Egg
+    if (SantaTracker::isDecember()) {
+        SantaTracker::drawNorthPoleBase3D(this, _canvas, centerLat, centerLon, (_visualMode == 2));
+    }
+
     // Draw Pole Anchors
     if (_drawDecorations) {
         int px, py;
-        if (projectOrthographic(90, 0, 0, centerLat, centerLon, px, py)) {
+        if (!SantaTracker::isDecember() && projectOrthographic(90, 0, 0, centerLat, centerLon, px, py)) {
             _canvas->drawLine(px - 2, py, px + 2, py, TFT_CYAN);
             _canvas->drawLine(px, py - 2, px, py + 2, TFT_CYAN);
             int ax, ay;

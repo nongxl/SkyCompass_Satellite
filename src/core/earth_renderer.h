@@ -155,6 +155,12 @@ public:
     // Helper functions for orthographic projection (lat/lon to screen pixel)
     bool projectOrthographic(double lat, double lon, double alt, double centerLat, double centerLon, int& outX, int& outY);
 
+    // Project a 3D point in unit Earth Cartesian space (sphere radius = 1.0, North Pole = (0,0,1))
+    // into screen pixel coordinates (outX, outY) and camera-space depth (outZ).
+    bool projectUnit3D(float px, float py, float pz, double centerLat, double centerLon, float& outX, float& outY, float& outZ);
+    float getZoom() const { return _zoom; }
+    int getEarthRadius() const { return _earthRadius; }
+
     static void renderSatelliteIcon(LGFX_Sprite* canvas, int x, int y, SatIconType iconType, uint16_t color, bool renderDark, float intensity = 1.0f);
 
 private:

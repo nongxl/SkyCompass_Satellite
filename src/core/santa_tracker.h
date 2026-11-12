@@ -50,6 +50,12 @@ public:
     static void dismissDeliveryBanner();
 
     /**
+     * @brief 在 3D 地球仪北极区域绘制低多边形立体冰雪层与母港建筑群
+     */
+    static void drawNorthPoleBase3D(EarthRenderer* renderer, LGFX_Sprite* canvas,
+                                    double centerLat, double centerLon, bool isRadarMode);
+
+    /**
      * @brief 在 3D 地球仪上绘制圣诞雪橇、尾迹与礼物投递动画
      */
     static void drawOnGlobe(EarthRenderer* renderer, LGFX_Sprite* canvas,
