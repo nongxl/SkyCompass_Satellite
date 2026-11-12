@@ -1938,43 +1938,64 @@ void EarthRenderer::drawAuroras(double centerLat, double centerLon) {
 
 void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
     // 尼莫点精确地理坐标 (Point Nemo): 48°52.6′S, 123°23.6′W (南太平洋大洋不可接近之极，世界航天器坟场)
-    const double NEMO_LAT = -48.8767;
-    const double NEMO_LON = -123.3933;
+    const float NEMO_LAT_DEG = -48.8767f;
+    const float NEMO_LON_DEG = -123.3933f;
 
-    int pnx, pny;
-    if (!projectOrthographic(NEMO_LAT, NEMO_LON, 0.0, centerLat, centerLon, pnx, pny)) {
-        return; // 位于地平线以下或地球背面
+    // 尼莫点在地球单位球笛卡尔空间坐标与切空间基向量
+    float latRad = NEMO_LAT_DEG * (float)DEG_TO_RAD;
+    float lonRad = NEMO_LON_DEG * (float)DEG_TO_RAD;
+    float cosLat = cosf(latRad);
+    float sinLat = sinf(latRad);
+    float cosLon = cosf(lonRad);
+    float sinLon = sinf(lonRad);
+
+    // 地心到尼莫点的单位法向量 (垂直地表向上): N = (cosLat*cosLon, cosLat*sinLon, sinLat)
+    float Nx = cosLat * cosLon;
+    float Ny = cosLat * sinLon;
+    float Nz = sinLat;
+
+    // 切平面正东单位基向量 U_east = (-sinLon, cosLon, 0)
+    float Ux = -sinLon;
+    float Uy =  cosLon;
+    float Uz =  0.0f;
+
+    // 切平面正北单位基向量 V_north = N x U_east = (-sinLat*cosLon, -sinLat*sinLon, cosLat)
+    float Vx = -sinLat * cosLon;
+    float Vy = -sinLat * sinLon;
+    float Vz =  cosLat;
+
+    // 投影尼莫点地表中心，验证是否位于正面半球
+    float cX, cY, cZ;
+    bool centerVis = projectUnit3D(Nx, Ny, Nz, centerLat, centerLon, cX, cY, cZ);
+    float rGlobe = (float)_earthRadius;
+
+    // 若尼莫点地表深处背面（深度小于 -0.25*rGlobe）且不可见则直接跳过
+    if (!centerVis && cZ < -0.25f * rGlobe) {
+        return;
     }
 
     int gcx = _centerX + _centerOffsetX;
     int gcy = _centerY + _centerOffsetY;
-    float rGlobe = (float)_earthRadius;
-
-    float dx = (float)(pnx - gcx);
-    float dy = (float)(pny - gcy);
+    float dx = cX - (float)gcx;
+    float dy = cY - (float)gcy;
     float dSq = dx * dx + dy * dy;
     float d = sqrtf(dSq);
 
-    // 严格限制在地球圆盘内部，边缘 2px 内视为视线掠射边界隐退，杜绝悬浮到太空
-    if (d >= rGlobe - 2.0f) {
+    // 边缘掠射角余弦估计 (以中心点距地球圆盘边缘距离推算)
+    float nz = (d < rGlobe) ? sqrtf(1.0f - (d / rGlobe) * (d / rGlobe)) : 0.0f;
+    if (d >= rGlobe + 1.0f && cZ < 0.0f) {
         return;
-    }
-
-    // 正射投影下球面法向与视线余弦 nz
-    float nz = sqrtf(1.0f - (d / rGlobe) * (d / rGlobe));
-    if (nz < 0.15f) {
-        return; // 极端掠射角自动消隐
     }
 
     uint32_t t = millis();
 
-    // 1. 微弱、静谧的深海微澜水波 (根据视线法线方向压扁为符合球面曲率的椭圆，严格贴合地表，绝不飞入空中)
+    // 1. 深海微澜扩散水波 (椭圆贴合地表，微弱静谧)
     uint32_t phase = t % 3200;
     float prog = (float)phase / 3200.0f;
-    float r = 1.0f + prog * 4.0f; // 微型微澜 1px ~ 5px
-    float alpha = (1.0f - prog) * nz; // 随扩散及掠射角优雅淡出
+    float waveR = (1.5f + prog * 4.5f) * (_zoom > 1.0f ? sqrtf(_zoom) : 1.0f);
+    float alpha = (1.0f - prog) * nz;
 
-    if (alpha > 0.08f) {
+    if (alpha > 0.08f && d < rGlobe - 1.5f) {
         float urx = (d > 0.1f) ? (dx / d) : 1.0f;
         float ury = (d > 0.1f) ? (dy / d) : 0.0f;
         float utx = -ury;
@@ -1984,13 +2005,12 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
         uint8_t cB = (uint8_t)(140.0f * alpha);
         uint16_t waveColor = _display->color565((uint8_t)(cG * 0.25f), cG, cB);
 
-        // 沿球面切线与法向绘制正射透视压缩椭圆 (短轴 = r * nz, 长轴 = r)
         for (int deg = 0; deg < 360; deg += 36) {
-            float rad = deg * DEG_TO_RAD;
+            float rad = deg * (float)DEG_TO_RAD;
             float c = cosf(rad);
             float s = sinf(rad);
-            int wx = pnx + (int)roundf(r * c * utx + (r * nz) * s * urx);
-            int wy = pny + (int)roundf(r * c * uty + (r * nz) * s * ury);
+            int wx = (int)lroundf(cX + waveR * c * utx + (waveR * nz) * s * urx);
+            int wy = (int)lroundf(cY + waveR * c * uty + (waveR * nz) * s * ury);
             float wdx = (float)(wx - gcx);
             float wdy = (float)(wy - gcy);
             if (wdx * wdx + wdy * wdy < (rGlobe - 1.0f) * (rGlobe - 1.0f)) {
@@ -1999,39 +2019,206 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
         }
     }
 
-    // 安全像素绘制 Lambda：严格限制在地球圆盘内部，防止残骸溢出到太空中
-    auto drawSafePixel = [&](int px, int py, uint16_t col) {
-        float pdx = (float)(px - gcx);
-        float pdy = (float)(py - gcy);
-        if (pdx * pdx + pdy * pdy < (rGlobe - 1.0f) * (rGlobe - 1.0f)) {
-            _canvas->drawPixel(px, py, col);
-        }
+    // 2. 和平号空间站残骸 (Mir Wreckage) 真 3D 实体构造
+    // 残骸以倾斜角度半露出南太平洋水面，呈现典型的倾斜“干”字形结构：
+    // - 主轴（核心舱+量子舱）斜刺出海面（倾角约 26°）
+    // - 下横臂：大展长量子/晶体实验舱与主太阳翼板
+    // - 上横臂：对接舱段节点与次级太阳翼/天线桁架
+    // - 顶部：微型对接口球形节点
+    struct MirTri3D {
+        int16_t x1, y1, x2, y2, x3, y3;
+        float zAvg;
+        uint16_t color;
+    };
+    MirTri3D triBuf[96];
+    int triCount = 0;
+
+    // 局部残骸坐标系定义：
+    // e1: 残骸水平横臂朝向 (方位角 40°，东北偏东)
+    // e2: 残骸水平纵向基向量 (垂直于 e1)
+    // 残骸主轴倾斜矢量 Dir_stem = cos(tilt)*e2 + sin(tilt)*N
+    const float az = 40.0f * (float)DEG_TO_RAD;
+    const float cosAz = cosf(az), sinAz = sinf(az);
+    float e1x =  cosAz * Ux + sinAz * Vx;
+    float e1y =  cosAz * Uy + sinAz * Vy;
+    float e1z =  cosAz * Uz + sinAz * Vz;
+
+    float e2x = -sinAz * Ux + cosAz * Vx;
+    float e2y = -sinAz * Uy + cosAz * Vy;
+    float e2z = -sinAz * Uz + cosAz * Vz;
+
+    const float tilt = 28.0f * (float)DEG_TO_RAD; // 28度仰角出水
+    const float cosTilt = cosf(tilt), sinTilt = sinf(tilt);
+
+    // 主轴方向 Stem = cosTilt * e2 + sinTilt * N
+    float Sx = cosTilt * e2x + sinTilt * Nx;
+    float Sy = cosTilt * e2y + sinTilt * Ny;
+    float Sz = cosTilt * e2z + sinTilt * Nz;
+
+    // 残骸法向 Up (垂直于 Stem 与 e1): Up = -sinTilt * e2 + cosTilt * N
+    float Ux_m = -sinTilt * e2x + cosTilt * Nx;
+    float Uy_m = -sinTilt * e2y + cosTilt * Ny;
+    float Uz_m = -sinTilt * e2z + cosTilt * Nz;
+
+    // 局部 3D 点映射到地球单位球空间：
+    // P = N_surf + u * e1 + s * Stem + w * Up
+    auto projectMirPoint = [&](float u, float s, float w, float& px, float& py, float& pz) -> bool {
+        float worldX = Nx + u * e1x + s * Sx + w * Ux_m;
+        float worldY = Ny + u * e1y + s * Sy + w * Uy_m;
+        float worldZ = Nz + u * e1z + s * Sz + w * Uz_m;
+        return projectUnit3D(worldX, worldY, worldZ, centerLat, centerLon, px, py, pz);
     };
 
-    // 2. “和平号空间站 (Mir)”水下幽静残骸轮廓 (小巧微缩像素艺术，降低视觉喧宾夺主)
-    uint16_t colCore = _display->color565((uint8_t)(30 * nz), (uint8_t)(160 * nz), (uint8_t)(200 * nz));
-    uint16_t colModule = _display->color565((uint8_t)(50 * nz), (uint8_t)(140 * nz), (uint8_t)(180 * nz));
-    uint16_t colSolar = _display->color565((uint8_t)(180 * nz), (uint8_t)(150 * nz), (uint8_t)(30 * nz));
+    auto pushTri = [&](float x1, float y1, float z1, bool v1,
+                       float x2, float y2, float z2, bool v2,
+                       float x3, float y3, float z3, bool v3,
+                       uint16_t col) {
+        if (triCount >= 96) return;
+        if (!v1 && !v2 && !v3) return;
+        int16_t ix1 = (int16_t)lroundf(x1);
+        int16_t iy1 = (int16_t)lroundf(y1);
+        int16_t ix2 = (int16_t)lroundf(x2);
+        int16_t iy2 = (int16_t)lroundf(y2);
+        int16_t ix3 = (int16_t)lroundf(x3);
+        int16_t iy3 = (int16_t)lroundf(y3);
+        // 裁剪：至少部分落在屏幕内
+        int16_t minX = min(ix1, min(ix2, ix3));
+        int16_t maxX = max(ix1, max(ix2, ix3));
+        int16_t minY = min(iy1, min(iy2, iy3));
+        int16_t maxY = max(iy1, max(iy2, iy3));
+        if (maxX < -5 || minX > 245 || maxY < -5 || minY > 140) return;
 
-    // (1) 核心舱主轴
-    drawSafePixel(pnx - 2, pny - 1, colCore);
-    drawSafePixel(pnx - 1, pny - 1, colCore);
-    drawSafePixel(pnx, pny, TFT_WHITE); // 中心节点
-    drawSafePixel(pnx + 1, pny + 1, colCore);
-    drawSafePixel(pnx + 2, pny + 1, colCore);
+        triBuf[triCount++] = { ix1, iy1, ix2, iy2, ix3, iy3, (z1 + z2 + z3) * 0.333333f, col };
+    };
 
-    // (2) 侧向实验舱
-    drawSafePixel(pnx - 1, pny + 1, colModule);
-    drawSafePixel(pnx + 1, pny - 1, colModule);
+    auto addQuad = [&](float u1, float s1, float w1,
+                       float u2, float s2, float w2,
+                       float u3, float s3, float w3,
+                       float u4, float s4, float w4,
+                       uint16_t col) {
+        float x1, y1, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4;
+        bool v1 = projectMirPoint(u1, s1, w1, x1, y1, z1);
+        bool v2 = projectMirPoint(u2, s2, w2, x2, y2, z2);
+        bool v3 = projectMirPoint(u3, s3, w3, x3, y3, z3);
+        bool v4 = projectMirPoint(u4, s4, w4, x4, y4, z4);
+        pushTri(x1, y1, z1, v1, x2, y2, z2, v2, x3, y3, z3, v3, col);
+        pushTri(x1, y1, z1, v1, x3, y3, z3, v3, x4, y4, z4, v4, col);
+    };
 
-    // (3) 金黄色折断太阳翼残片
-    drawSafePixel(pnx - 2, pny - 2, colSolar);
-    drawSafePixel(pnx + 2, pny + 2, colSolar);
+    // 调色板：太空铝钛合金白、耐热防热瓦暗灰、砷化镓太阳电池深蓝、焦黑撕裂金属棕金
+    uint16_t colHullLit     = (_visualMode == 2) ? _display->color565(120, 240, 200) : _display->color565(230, 235, 242);
+    uint16_t colHullShade   = (_visualMode == 2) ? _display->color565(50, 160, 130)  : _display->color565(145, 155, 170);
+    uint16_t colHullDark    = (_visualMode == 2) ? _display->color565(30, 95, 80)    : _display->color565(85, 95, 110);
+    uint16_t colSolarLit    = (_visualMode == 2) ? _display->color565(255, 190, 40)  : _display->color565(35, 90, 165);
+    uint16_t colSolarShade  = (_visualMode == 2) ? _display->color565(190, 130, 20)  : _display->color565(20, 55, 110);
+    uint16_t colSolarGold   = (_visualMode == 2) ? _display->color565(255, 220, 80)  : _display->color565(205, 145, 35);
+    uint16_t colBurnScorched= (_visualMode == 2) ? _display->color565(180, 50, 40)   : _display->color565(60, 45, 40);
+    uint16_t colSplash      = (_visualMode == 2) ? _display->color565(180, 255, 240) : _display->color565(220, 245, 255);
 
-    // (4) 深海水下微光呼吸反光
+    // 几何尺寸设定：出水主干长度 ~0.088 (放大后极清晰)，两级横向舱段/太阳翼构成严谨“干”字形
+    const float stemLen = 0.092f;
+    const float rModule = 0.010f; // 核心舱半宽
+
+    // (1) 入水接触处撕裂变形耐热罩与激起的水花白浪圈 (Waterline Splash Collar)
+    addQuad(-0.018f, -0.004f, -0.003f,
+             0.018f, -0.004f, -0.003f,
+             0.014f,  0.008f,  0.005f,
+            -0.014f,  0.008f,  0.005f, colSplash);
+
+    // (2) “干”字的立柱竖干：倾斜耸立的核心舱与服务舱主轴柱体 (四棱柱，具有向光顶面、向阳侧面与背阳阴影面)
+    addQuad(-rModule, 0.000f,  rModule,
+             rModule, 0.000f,  rModule,
+             rModule, stemLen, rModule,
+            -rModule, stemLen, rModule, colHullLit); // 顶面朝天光
+    addQuad( rModule, 0.000f,  rModule,
+             rModule, 0.000f, -rModule,
+             rModule, stemLen, -rModule,
+             rModule, stemLen,  rModule, colHullShade); // 右侧面
+    addQuad(-rModule, 0.000f, -rModule,
+            -rModule, 0.000f,  rModule,
+            -rModule, stemLen,  rModule,
+            -rModule, stemLen, -rModule, colHullDark); // 左侧面
+    addQuad(-rModule, 0.000f, -rModule,
+             rModule, 0.000f, -rModule,
+             rModule, 0.035f, -rModule,
+            -rModule, 0.035f, -rModule, colBurnScorched); // 底部再入大气层烧蚀焦黑区
+
+    // (3) “干”字的第一横（下横臂，位置 s = 0.038 ~ 0.052）：
+    // 宽大的主太阳翼与两侧横置实验舱（左翼完整展开，右翼折断微翘）
+    const float sLower = 0.045f;
+    const float wingHalfD = 0.007f;
+    // 左翼长板 (展开长翼，双面光伏电池蓝与金黄边框)
+    addQuad(-0.052f, sLower - wingHalfD, 0.003f,
+            -rModule, sLower - wingHalfD, 0.003f,
+            -rModule, sLower + wingHalfD, 0.003f,
+            -0.052f, sLower + wingHalfD, 0.003f, colSolarLit);
+    addQuad(-0.052f, sLower - wingHalfD, -0.002f,
+            -rModule, sLower - wingHalfD, -0.002f,
+            -rModule, sLower + wingHalfD, -0.002f,
+            -0.052f, sLower + wingHalfD, -0.002f, colSolarGold);
+    // 右翼折损短板 (倾斜向上翘起，体现再入破损残骸感)
+    addQuad( rModule, sLower - wingHalfD, 0.003f,
+             0.038f, sLower - wingHalfD, 0.012f,
+             0.038f, sLower + wingHalfD, 0.012f,
+             rModule, sLower + wingHalfD, 0.003f, colSolarShade);
+    addQuad( 0.036f, sLower - wingHalfD, 0.010f,
+             0.042f, sLower - wingHalfD, 0.015f,
+             0.042f, sLower + wingHalfD, 0.015f,
+             0.036f, sLower + wingHalfD, 0.010f, colSolarGold); // 翘头断裂金色光斑
+
+    // (4) “干”字的第二横（上横臂，位置 s = 0.072 ~ 0.082）：
+    // 对接舱段过渡节点与短横臂实验模块（如量子2号/晶体号横向舱）
+    const float sUpper = 0.076f;
+    const float barHalfD = 0.006f;
+    const float barHalfW = 0.032f;
+    addQuad(-barHalfW, sUpper - barHalfD, 0.008f,
+             barHalfW, sUpper - barHalfD, 0.008f,
+             barHalfW, sUpper + barHalfD, 0.008f,
+            -barHalfW, sUpper + barHalfD, 0.008f, colHullLit);
+    addQuad( barHalfW, sUpper - barHalfD, 0.008f,
+             barHalfW, sUpper - barHalfD, -0.005f,
+             barHalfW, sUpper + barHalfD, -0.005f,
+             barHalfW, sUpper + barHalfD,  0.008f, colHullShade);
+    addQuad(-barHalfW, sUpper - barHalfD, -0.005f,
+            -barHalfW, sUpper - barHalfD,  0.008f,
+            -barHalfW, sUpper + barHalfD,  0.008f,
+            -barHalfW, sUpper + barHalfD, -0.005f, colHullDark);
+
+    // (5) “干”字顶端：和平号标志性多向对接球形节点 (Docking Node Sphere)
+    float nodeX, nodeY, nodeZ;
+    bool nodeVis = projectMirPoint(0.0f, stemLen + 0.008f, 0.002f, nodeX, nodeY, nodeZ);
+    if (nodeVis) {
+        float rNode = 1.6f * (_zoom > 1.0f ? sqrtf(_zoom) : 1.0f);
+        _canvas->fillCircle((int)lroundf(nodeX), (int)lroundf(nodeY), (int)lroundf(rNode), TFT_WHITE);
+    }
+
+    // 由远及近排序并绘制 3D 几何三角面片
+    for (int i = 1; i < triCount; i++) {
+        MirTri3D key = triBuf[i];
+        int j = i - 1;
+        while (j >= 0 && triBuf[j].zAvg > key.zAvg) {
+            triBuf[j + 1] = triBuf[j];
+            j--;
+        }
+        triBuf[j + 1] = key;
+    }
+    for (int i = 0; i < triCount; i++) {
+        const auto& t = triBuf[i];
+        _canvas->fillTriangle(t.x1, t.y1, t.x2, t.y2, t.x3, t.y3, t.color);
+    }
+
+    // 绘制主轴与太阳翼的高光棱线，放大缩放后机械轮廓线条极为利落醒目
+    float pStemTopX, pStemTopY, pStemTopZ;
+    float pStemBotX, pStemBotY, pStemBotZ;
+    if (projectMirPoint(-rModule, stemLen, rModule, pStemTopX, pStemTopY, pStemTopZ) &&
+        projectMirPoint(-rModule, 0.000f,  rModule, pStemBotX, pStemBotY, pStemBotZ)) {
+        _canvas->drawLine((int)pStemBotX, (int)pStemBotY, (int)pStemTopX, (int)pStemTopY, TFT_WHITE);
+    }
+
+    // 水下残骸的深蓝微光呼吸反光 (强化海洋深邃感与神秘彩蛋感)
     float glint = (sinf((float)t * 0.003f) + 1.0f) * 0.5f;
-    if (glint > 0.7f && nz > 0.3f) {
-        drawSafePixel(pnx, pny, _display->color565(180, 240, 255));
+    if (glint > 0.75f && nz > 0.3f && centerVis) {
+        _canvas->drawPixel((int)lroundf(cX), (int)lroundf(cY), _display->color565(180, 240, 255));
     }
 
     // 3. 地表贴合文字标注 (仅当尼莫点面向观察者、且文字整体完全落在地球表面内部时绘制)
@@ -2040,11 +2227,10 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
         int tw = _canvas->textWidth(txt);
         int th = 8;
 
-        // 文字向地心方向内部贴靠，绝不向外悬空延伸
-        int tx = (dx > 0.0f) ? (pnx - tw - 3) : (pnx + 4);
-        int ty = (dy > 0.0f) ? (pny - th - 1) : (pny + 2);
+        // 文字向地心方向内部贴靠，避开 3D 残骸凸起
+        int tx = (dx > 0.0f) ? ((int)cX - tw - 8) : ((int)cX + 8);
+        int ty = (dy > 0.0f) ? ((int)cY - th - 3) : ((int)cY + 4);
 
-        // 验证文字矩形 4 个顶点是否均安全落在地球表面圆盘内
         auto isInsideGlobe = [&](int x, int y) -> bool {
             float fx = (float)(x - gcx);
             float fy = (float)(y - gcy);
@@ -2055,7 +2241,6 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
             isInsideGlobe(tx + tw, ty) &&
             isInsideGlobe(tx, ty + th) &&
             isInsideGlobe(tx + tw, ty + th)) {
-            // 文字明度温和，柔和贴在深蓝海洋表面
             uint8_t tVal = (uint8_t)(150 * nz);
             _canvas->setTextColor(_display->color565((uint8_t)(tVal * 0.4f), tVal, (uint8_t)(tVal * 1.1f)));
             _canvas->drawString(txt, tx, ty);
