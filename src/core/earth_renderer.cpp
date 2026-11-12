@@ -1564,7 +1564,7 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
     std::uint16_t* buffer = (std::uint16_t*)_canvas->getBuffer();
     if (!buffer) return;
 
-    // 高动态范围（HDR）真实都会城市夜景：分层白炽核心、柔光微晕、清晰星罗城镇
+    // 经典 NASA Black Marble 暖金琥珀色夜景（纯正暖金光辉、单像素点阵、彻底杜绝白雪感）
     // 时间机器调整期间始终全采样，夜景保持完整精细不闪烁
     const float ffBoost = 5.0f;
 
@@ -1585,9 +1585,9 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
             g6 = (g6 + dg6 > 63) ? 63 : (g6 + dg6);
             b5 = (b5 + db5 > 31) ? 31 : (b5 + db5);
 
-            // 当红绿通道进入饱和高光区时，自适应注入蓝色产生璀璨夺目的白炽核心（Incandescent White-Hot）
-            if (r5 >= 25 && g6 >= 50) {
-                uint16_t extraB = (uint16_t)(10 * factor);
+            // 仅在特大城市中心极端饱和重叠时，才微调极少量微白炽，其余保持浓郁纯金黄
+            if (r5 >= 30 && g6 >= 58) {
+                uint16_t extraB = (uint16_t)(2.0f * factor);
                 b5 = (b5 + extraB > 31) ? 31 : (b5 + extraB);
             }
 
@@ -1633,19 +1633,16 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
                     if (factor > 1.0f) factor = 1.0f;
                     if (factor < 0.0f) factor = 0.0f;
 
+                    // 严谨采用单像素点阵绘制（绝不做十字邻域漫射，彻底避免大面积像素粘连成雪块）
                     if (i < light_tier1_count) {
-                        // Tier 1: 超大都会核心（纯白白炽核心 + 十字暖金光晕，都会群连绵璀璨）
-                        blendLight(outX, outY, factor, 28, 56, 18);
-                        blendLight(outX + 1, outY, factor * 0.40f, 10, 16, 4);
-                        blendLight(outX - 1, outY, factor * 0.40f, 10, 16, 4);
-                        blendLight(outX, outY + 1, factor * 0.40f, 10, 16, 4);
-                        blendLight(outX, outY - 1, factor * 0.40f, 10, 16, 4);
+                        // Tier 1: 璀璨黄金都会核心（高纯度黄金色调）
+                        blendLight(outX, outY, factor, 26, 42, 2);
                     } else if (i < light_tier2_count) {
-                        // Tier 2: 主要城市中心（明亮清澈暖白金）
-                        blendLight(outX, outY, factor, 20, 38, 10);
+                        // Tier 2: 暖金大中城市
+                        blendLight(outX, outY, factor, 19, 30, 1);
                     } else {
-                        // Tier 3: 中小城镇与交通网络（清亮暖金星火，深邃夜色背景无浑浊噪点）
-                        blendLight(outX, outY, factor, 14, 24, 5);
+                        // Tier 3: 温暖琥珀金城镇星火
+                        blendLight(outX, outY, factor, 14, 20, 0);
                     }
                 }
             }

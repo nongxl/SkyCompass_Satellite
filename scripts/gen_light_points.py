@@ -72,8 +72,8 @@ def process_and_sample_lights(tiles):
             lon = -180.0 + (px / 2048.0) * 360.0
             r, g, b = pixels[px, py]
             brightness = int(0.299 * r + 0.587 * g + 0.114 * b)
-            # Threshold >= 35: eliminates muddy background noise, preserves deep black space
-            if brightness >= 35:
+            # Threshold >= 30: clean night background, no muddy grey sheet
+            if brightness >= 30:
                 candidates.append({
                     'lat': lat,
                     'lon': lon,
@@ -82,28 +82,87 @@ def process_and_sample_lights(tiles):
                     'py': py
                 })
                 
-    print(f"Total clear candidate pixels (br >= 35): {len(candidates)}")
+    print(f"Total candidate pixels (br >= 30): {len(candidates)}")
+    candidates.sort(key=lambda item: item['br'], reverse=True)
     
-    # Tier 1: All natural mega metro cores (brightness >= 160)
-    # Retain natural contiguous clustering of metropolitan areas (Tokyo Bay, Yangtze Delta, Pearl River Delta, etc.)
-    tier1 = [c for c in candidates if c['br'] >= 160]
-    print(f"Tier 1 (Mega Metro Cores, natural clusters): {len(tier1)}")
+    suppressed = bytearray(2048 * 2048)
     
-    # Tier 2: 2800 Major Cities & Regional Centers from (75 <= br < 160)
-    t2_pool = [c for c in candidates if 75 <= c['br'] < 160]
+    # Tier 1: 800 Top Mega-Metropolitan Cores (Tokyo, Shanghai, NYC, London, Pearl River Delta, etc.)
+    # Spacing radius = 2 pixels (~40km): preserves authentic clusters of sparkling golden hubs without solid merge
+    tier1 = []
+    for c in candidates:
+        if len(tier1) >= 800:
+            break
+        if c['br'] < 130:
+            break
+        idx = c['py'] * 2048 + c['px']
+        if suppressed[idx]:
+            continue
+        tier1.append(c)
+        px, py = c['px'], c['py']
+        for dy in range(-2, 3):
+            for dx in range(-2, 3):
+                if dx*dx + dy*dy <= 4:
+                    nx, ny = px + dx, py + dy
+                    if 0 <= nx < 2048 and 0 <= ny < 2048:
+                        suppressed[ny * 2048 + nx] = 1
+                        
+    print(f"Tier 1 (Mega Metros) selected: {len(tier1)}, min br: {tier1[-1]['br']}")
+    
+    # Tier 2: 1800 Regional Cities & Provincial Capitals
+    # Spacing radius = 3 pixels (~60km)
+    tier2 = []
+    for c in candidates:
+        if len(tier2) >= 1800:
+            break
+        if c['br'] < 65:
+            break
+        idx = c['py'] * 2048 + c['px']
+        if suppressed[idx]:
+            continue
+        tier2.append(c)
+        px, py = c['px'], c['py']
+        for dy in range(-3, 4):
+            for dx in range(-3, 4):
+                if dx*dx + dy*dy <= 9:
+                    nx, ny = px + dx, py + dy
+                    if 0 <= nx < 2048 and 0 <= ny < 2048:
+                        suppressed[ny * 2048 + nx] = 1
+                        
+    print(f"Tier 2 (Major Cities) selected: {len(tier2)}, min br: {tier2[-1]['br']}")
+    
+    # Tier 3: 2000 Crisp Towns & Highways
+    # Spacing radius = 4 pixels (~80km)
+    tier3_pool = []
+    for c in candidates:
+        idx = c['py'] * 2048 + c['px']
+        if not suppressed[idx] and c['br'] >= 30:
+            tier3_pool.append(c)
+            
     random.seed(42)
-    keys2 = [-math.log(random.random()) / (c['br'] ** 1.0) for c in t2_pool]
-    tier2 = [x for _, x in sorted(zip(keys2, t2_pool), key=lambda p: p[0])][:2800]
-    print(f"Tier 2 (Major Cities): {len(tier2)}")
+    keys = [-math.log(random.random()) / (c['br'] ** 0.8) for c in tier3_pool]
+    sorted_t3 = [x for _, x in sorted(zip(keys, tier3_pool), key=lambda p: p[0])]
     
-    # Tier 3: 2800 Towns & Connected Corridors from (35 <= br < 75)
-    t3_pool = [c for c in candidates if 35 <= c['br'] < 75]
-    keys3 = [-math.log(random.random()) / (c['br'] ** 0.9) for c in t3_pool]
-    tier3 = [x for _, x in sorted(zip(keys3, t3_pool), key=lambda p: p[0])][:2800]
-    print(f"Tier 3 (Clear Towns): {len(tier3)}")
+    tier3 = []
+    for c in sorted_t3:
+        if len(tier3) >= 2000:
+            break
+        idx = c['py'] * 2048 + c['px']
+        if suppressed[idx]:
+            continue
+        tier3.append(c)
+        px, py = c['px'], c['py']
+        for dy in range(-4, 5):
+            for dx in range(-4, 5):
+                if dx*dx + dy*dy <= 16:
+                    nx, ny = px + dx, py + dy
+                    if 0 <= nx < 2048 and 0 <= ny < 2048:
+                        suppressed[ny * 2048 + nx] = 1
+                        
+    print(f"Tier 3 (Towns & Roads) selected: {len(tier3)}")
     
     all_points = tier1 + tier2 + tier3
-    print(f"Total structured light points: {len(all_points)}")
+    print(f"Total balanced golden light points: {len(all_points)}")
     return tier1, tier2, tier3
 
 def write_header(tier1, tier2, tier3):
@@ -118,10 +177,10 @@ def write_header(tier1, tier2, tier3):
         "#ifndef LIGHT_POINTS_DATA_H",
         "#define LIGHT_POINTS_DATA_H",
         "",
-        "// High-Dynamic-Range Light Point dataset",
-        f"// Tier 1 (0 .. {len(tier1)-1}): Natural Mega-Metropolitan Clusters (Incandescent White Core & Warm Bloom)",
-        f"// Tier 2 ({len(tier1)} .. {len(tier1)+len(tier2)-1}): Major Cities (Bright Warm-White Sparkle)",
-        f"// Tier 3 ({len(tier1)+len(tier2)} .. {len(all_points)-1}): Crisp Towns & Corridors (Amber Sparkle)",
+        "// Authentic NASA Black Marble Golden Amber Light Dataset",
+        f"// Tier 1 (0 .. {len(tier1)-1}): Mega-Metropolitan Cores (Brilliant Golden Sparkle)",
+        f"// Tier 2 ({len(tier1)} .. {len(tier1)+len(tier2)-1}): Major Regional Cities (Warm Golden Amber)",
+        f"// Tier 3 ({len(tier1)+len(tier2)} .. {len(all_points)-1}): Crisp Towns & Road Corridors (Amber Stars)",
         "",
         "struct LightPoint {",
         "    float sinLat;",
@@ -156,7 +215,7 @@ def write_header(tier1, tier2, tier3):
     with open(header_path, "w", encoding="utf-8") as f:
         f.write("\n".join(cpp_lines))
         
-    print(f"Successfully generated {header_path} with {len(all_points)} points.")
+    print(f"Successfully generated {header_path} with {len(all_points)} balanced golden points.")
 
 if __name__ == "__main__":
     try:
