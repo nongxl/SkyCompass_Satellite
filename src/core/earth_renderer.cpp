@@ -1989,33 +1989,52 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
 
     uint32_t t = millis();
 
-    // 1. 深海微澜扩散水波 (椭圆贴合地表，微弱静谧)
-    uint32_t phase = t % 3200;
-    float prog = (float)phase / 3200.0f;
-    float waveR = (1.5f + prog * 4.5f) * (_zoom > 1.0f ? sqrtf(_zoom) : 1.0f);
-    float alpha = (1.0f - prog) * nz;
-
-    if (alpha > 0.08f && d < rGlobe - 1.5f) {
+    // 1. 出水处层层向外扩散的动态破水波纹圈 (Water Ripples around Wreckage)
+    // 采用与地球曲率严格切合的球面同心椭圆环，双层相位交替扩散，清晰勾勒“残骸破水而出”的水体涟漪效果
+    if (d < rGlobe - 1.5f && nz > 0.12f) {
         float urx = (d > 0.1f) ? (dx / d) : 1.0f;
         float ury = (d > 0.1f) ? (dy / d) : 0.0f;
         float utx = -ury;
         float uty = urx;
 
-        uint8_t cG = (uint8_t)(95.0f * alpha);
-        uint8_t cB = (uint8_t)(140.0f * alpha);
-        uint16_t waveColor = _display->color565((uint8_t)(cG * 0.25f), cG, cB);
+        float zScale = (_zoom > 1.0f) ? sqrtf(_zoom) : 1.0f;
 
-        for (int deg = 0; deg < 360; deg += 36) {
-            float rad = deg * (float)DEG_TO_RAD;
-            float c = cosf(rad);
-            float s = sinf(rad);
-            int wx = (int)lroundf(cX + waveR * c * utx + (waveR * nz) * s * urx);
-            int wy = (int)lroundf(cY + waveR * c * uty + (waveR * nz) * s * ury);
-            float wdx = (float)(wx - gcx);
-            float wdy = (float)(wy - gcy);
-            if (wdx * wdx + wdy * wdy < (rGlobe - 1.0f) * (rGlobe - 1.0f)) {
-                _canvas->drawPixel(wx, wy, waveColor);
+        // 两道向外扩散的涟漪环 (Ring 1 & Ring 2)
+        for (int ring = 0; ring < 2; ring++) {
+            uint32_t ringPhase = (t + ring * 1400) % 2800;
+            float rProg = (float)ringPhase / 2800.0f; // 0.0 -> 1.0
+            float waveR = (2.0f + rProg * 7.5f) * zScale;
+            float waveAlpha = (1.0f - rProg) * nz;
+
+            if (waveAlpha > 0.05f) {
+                uint8_t waveLum = (uint8_t)(135.0f * waveAlpha);
+                uint16_t colRipple = (_visualMode == 2)
+                    ? _display->color565((uint8_t)(waveLum * 0.3f), waveLum, (uint8_t)(waveLum * 0.9f))
+                    : _display->color565((uint8_t)(waveLum * 0.35f), (uint8_t)(waveLum * 0.75f), waveLum);
+
+                for (int deg = 0; deg < 360; deg += 24) {
+                    float rad = deg * (float)DEG_TO_RAD;
+                    float c = cosf(rad);
+                    float s = sinf(rad);
+                    int wx = (int)lroundf(cX + waveR * c * utx + (waveR * nz) * s * urx);
+                    int wy = (int)lroundf(cY + waveR * c * uty + (waveR * nz) * s * ury);
+                    float wdx = (float)(wx - gcx);
+                    float wdy = (float)(wy - gcy);
+                    if (wdx * wdx + wdy * wdy < (rGlobe - 1.0f) * (rGlobe - 1.0f)) {
+                        _canvas->drawPixel(wx, wy, colRipple);
+                    }
+                }
             }
+        }
+
+        // 残骸正下方出水根部常驻紧致水花白圈 (Standing Base Foam Ring)
+        float foamR = 2.2f * zScale;
+        uint16_t colCoreFoam = (_visualMode == 2) ? _display->color565(120, 230, 200) : _display->color565(140, 200, 230);
+        for (int deg = 0; deg < 360; deg += 30) {
+            float rad = deg * (float)DEG_TO_RAD;
+            int fx = (int)lroundf(cX + foamR * cosf(rad) * utx + (foamR * nz) * sinf(rad) * urx);
+            int fy = (int)lroundf(cY + foamR * cosf(rad) * uty + (foamR * nz) * sinf(rad) * ury);
+            _canvas->drawPixel(fx, fy, colCoreFoam);
         }
     }
 
@@ -2105,27 +2124,39 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
         pushTri(x1, y1, z1, v1, x3, y3, z3, v3, x4, y4, z4, v4, col);
     };
 
-    // 调色板：太空铝钛合金白、耐热防热瓦暗灰、砷化镓太阳电池深蓝、焦黑撕裂金属棕金
-    uint16_t colHullLit     = (_visualMode == 2) ? _display->color565(120, 240, 200) : _display->color565(230, 235, 242);
-    uint16_t colHullShade   = (_visualMode == 2) ? _display->color565(50, 160, 130)  : _display->color565(145, 155, 170);
-    uint16_t colHullDark    = (_visualMode == 2) ? _display->color565(30, 95, 80)    : _display->color565(85, 95, 110);
-    uint16_t colSolarLit    = (_visualMode == 2) ? _display->color565(255, 190, 40)  : _display->color565(35, 90, 165);
-    uint16_t colSolarShade  = (_visualMode == 2) ? _display->color565(190, 130, 20)  : _display->color565(20, 55, 110);
-    uint16_t colSolarGold   = (_visualMode == 2) ? _display->color565(255, 220, 80)  : _display->color565(205, 145, 35);
-    uint16_t colBurnScorched= (_visualMode == 2) ? _display->color565(180, 50, 40)   : _display->color565(60, 45, 40);
-    uint16_t colSplash      = (_visualMode == 2) ? _display->color565(180, 255, 240) : _display->color565(220, 245, 255);
+    // 调色板：
+    // 告别过分刺眼的纯白，采用真实的深海沉没航天钛铝合金与海水氧化旧化质感：
+    // - 舱体受光面：带海绿色调与钛灰色的旧化合金色 (海面映照感)
+    // - 舱体背光与侧面：暗沉冷钛灰与防热瓦黑灰
+    // - 大气层再入烧蚀段：底部的焦黑、炭化与铁锈红热烧蚀斑
+    // - 太阳翼：深蓝偏黑高密度多晶硅电池面 + 撕裂折断处暗金边框
+    // - 破水浪圈：青白相间的动态扩散水浪花
+    uint16_t colHullLit     = (_visualMode == 2) ? _display->color565(90, 210, 175)  : _display->color565(165, 182, 195);
+    uint16_t colHullMid     = (_visualMode == 2) ? _display->color565(55, 160, 130)  : _display->color565(120, 135, 148);
+    uint16_t colHullShade   = (_visualMode == 2) ? _display->color565(35, 115, 95)   : _display->color565(82, 95, 108);
+    uint16_t colHullDark    = (_visualMode == 2) ? _display->color565(20, 75, 60)    : _display->color565(52, 62, 72);
+    uint16_t colSolarLit    = (_visualMode == 2) ? _display->color565(210, 155, 30)  : _display->color565(22, 65, 125);
+    uint16_t colSolarShade  = (_visualMode == 2) ? _display->color565(145, 95, 15)   : _display->color565(14, 42, 85);
+    uint16_t colSolarGold   = (_visualMode == 2) ? _display->color565(215, 180, 50)  : _display->color565(175, 125, 30);
+    uint16_t colBurnScorched= (_visualMode == 2) ? _display->color565(150, 40, 30)   : _display->color565(42, 32, 28);
+    uint16_t colFoamBright  = (_visualMode == 2) ? _display->color565(180, 255, 235) : _display->color565(210, 238, 250);
+    uint16_t colFoamShade   = (_visualMode == 2) ? _display->color565(70, 175, 155)  : _display->color565(75, 135, 170);
 
-    // 几何尺寸设定：出水主干长度 ~0.088 (放大后极清晰)，两级横向舱段/太阳翼构成严谨“干”字形
+    // 几何尺寸设定：出水主干长度 ~0.092，两级横向舱段/太阳翼构成严谨“干”字形
     const float stemLen = 0.092f;
     const float rModule = 0.010f; // 核心舱半宽
 
-    // (1) 入水接触处撕裂变形耐热罩与激起的水花白浪圈 (Waterline Splash Collar)
-    addQuad(-0.018f, -0.004f, -0.003f,
-             0.018f, -0.004f, -0.003f,
-             0.014f,  0.008f,  0.005f,
-            -0.014f,  0.008f,  0.005f, colSplash);
+    // (1) 出水处多边形浪花冲击台与飞溅白浪 (Foam Collar)
+    addQuad(-0.024f, -0.008f, -0.002f,
+             0.024f, -0.008f, -0.002f,
+             0.016f,  0.010f,  0.003f,
+            -0.016f,  0.010f,  0.003f, colFoamShade);
+    addQuad(-0.015f, -0.003f,  0.001f,
+             0.015f, -0.003f,  0.001f,
+             0.009f,  0.008f,  0.004f,
+            -0.009f,  0.008f,  0.004f, colFoamBright);
 
-    // (2) “干”字的立柱竖干：倾斜耸立的核心舱与服务舱主轴柱体 (四棱柱，具有向光顶面、向阳侧面与背阳阴影面)
+    // (2) “干”字的立柱竖干：倾斜耸立的核心舱与服务舱主轴柱体 (钛灰合金色，低调沉稳融入深海)
     addQuad(-rModule, 0.000f,  rModule,
              rModule, 0.000f,  rModule,
              rModule, stemLen, rModule,
@@ -2133,21 +2164,26 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
     addQuad( rModule, 0.000f,  rModule,
              rModule, 0.000f, -rModule,
              rModule, stemLen, -rModule,
-             rModule, stemLen,  rModule, colHullShade); // 右侧面
+             rModule, stemLen,  rModule, colHullMid); // 右侧面
     addQuad(-rModule, 0.000f, -rModule,
             -rModule, 0.000f,  rModule,
             -rModule, stemLen,  rModule,
             -rModule, stemLen, -rModule, colHullDark); // 左侧面
-    addQuad(-rModule, 0.000f, -rModule,
-             rModule, 0.000f, -rModule,
-             rModule, 0.035f, -rModule,
-            -rModule, 0.035f, -rModule, colBurnScorched); // 底部再入大气层烧蚀焦黑区
+    // 根部入水处的大气层高温严重烧蚀焦黑区 (占下半段 40%)
+    addQuad(-rModule * 1.05f, 0.000f, -rModule * 1.05f,
+             rModule * 1.05f, 0.000f, -rModule * 1.05f,
+             rModule * 1.05f, 0.038f, -rModule * 1.05f,
+            -rModule * 1.05f, 0.038f, -rModule * 1.05f, colBurnScorched);
+    addQuad(-rModule * 1.05f, 0.000f,  rModule * 1.05f,
+             rModule * 1.05f, 0.000f,  rModule * 1.05f,
+             rModule * 1.05f, 0.025f,  rModule * 1.05f,
+            -rModule * 1.05f, 0.025f,  rModule * 1.05f, colBurnScorched);
 
     // (3) “干”字的第一横（下横臂，位置 s = 0.038 ~ 0.052）：
     // 宽大的主太阳翼与两侧横置实验舱（左翼完整展开，右翼折断微翘）
     const float sLower = 0.045f;
     const float wingHalfD = 0.007f;
-    // 左翼长板 (展开长翼，双面光伏电池蓝与金黄边框)
+    // 左翼长板 (展开长翼，双面深蓝多晶硅电池与金黄边框)
     addQuad(-0.052f, sLower - wingHalfD, 0.003f,
             -rModule, sLower - wingHalfD, 0.003f,
             -rModule, sLower + wingHalfD, 0.003f,
@@ -2174,7 +2210,7 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
     addQuad(-barHalfW, sUpper - barHalfD, 0.008f,
              barHalfW, sUpper - barHalfD, 0.008f,
              barHalfW, sUpper + barHalfD, 0.008f,
-            -barHalfW, sUpper + barHalfD, 0.008f, colHullLit);
+            -barHalfW, sUpper + barHalfD, 0.008f, colHullMid);
     addQuad( barHalfW, sUpper - barHalfD, 0.008f,
              barHalfW, sUpper - barHalfD, -0.005f,
              barHalfW, sUpper + barHalfD, -0.005f,
@@ -2184,12 +2220,13 @@ void EarthRenderer::drawPointNemo(double centerLat, double centerLon) {
             -barHalfW, sUpper + barHalfD,  0.008f,
             -barHalfW, sUpper + barHalfD, -0.005f, colHullDark);
 
-    // (5) “干”字顶端：和平号标志性多向对接球形节点 (Docking Node Sphere)
+    // (5) “干”字顶端：和平号标志性多向对接球形节点 (钛金属球体)
     float nodeX, nodeY, nodeZ;
     bool nodeVis = projectMirPoint(0.0f, stemLen + 0.008f, 0.002f, nodeX, nodeY, nodeZ);
     if (nodeVis) {
-        float rNode = 1.6f * (_zoom > 1.0f ? sqrtf(_zoom) : 1.0f);
-        _canvas->fillCircle((int)lroundf(nodeX), (int)lroundf(nodeY), (int)lroundf(rNode), TFT_WHITE);
+        float rNode = 1.4f * (_zoom > 1.0f ? sqrtf(_zoom) : 1.0f);
+        _canvas->fillCircle((int)lroundf(nodeX), (int)lroundf(nodeY), (int)lroundf(rNode), colHullLit);
+        _canvas->drawPixel((int)lroundf(nodeX), (int)lroundf(nodeY), colFoamBright);
     }
 
     // 由远及近排序并绘制 3D 几何三角面片
