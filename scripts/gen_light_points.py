@@ -72,8 +72,8 @@ def process_and_sample_lights(tiles):
             lon = -180.0 + (px / 2048.0) * 360.0
             r, g, b = pixels[px, py]
             brightness = int(0.299 * r + 0.587 * g + 0.114 * b)
-            # Threshold >= 30: clean night background, no muddy grey sheet
-            if brightness >= 30:
+            # Threshold >= 24: capture authentic county/township lights for zoomed-in LOD layer
+            if brightness >= 24:
                 candidates.append({
                     'lat': lat,
                     'lon': lon,
@@ -82,7 +82,7 @@ def process_and_sample_lights(tiles):
                     'py': py
                 })
                 
-    print(f"Total candidate pixels (br >= 30): {len(candidates)}")
+    print(f"Total candidate pixels (br >= 24): {len(candidates)}")
     candidates.sort(key=lambda item: item['br'], reverse=True)
     
     suppressed = bytearray(2048 * 2048)
@@ -161,26 +161,40 @@ def process_and_sample_lights(tiles):
                         
     print(f"Tier 3 (Towns & Roads) selected: {len(tier3)}")
     
-    all_points = tier1 + tier2 + tier3
-    print(f"Total balanced golden light points: {len(all_points)}")
-    return tier1, tier2, tier3
+    # Tier 4: 14000 High-Resolution Zoom-In Detail Lights (Counties, Towns, Urban Peripheries)
+    # Mark exact pixels already picked in T1/T2/T3 to prevent exact duplicates
+    picked_mask = bytearray(2048 * 2048)
+    for c in tier1 + tier2 + tier3:
+        picked_mask[c['py'] * 2048 + c['px']] = 1
+        
+    tier4_pool = [c for c in candidates if not picked_mask[c['py'] * 2048 + c['px']]]
+    random.seed(108)
+    keys4 = [-math.log(random.random()) / (c['br'] ** 1.15) for c in tier4_pool]
+    sorted_t4 = [x for _, x in sorted(zip(keys4, tier4_pool), key=lambda p: p[0])]
+    tier4 = sorted_t4[:14000]
+    print(f"Tier 4 (Zoom-In High-Res Details) selected: {len(tier4)}")
+    
+    all_points = tier1 + tier2 + tier3 + tier4
+    print(f"Total LOD light points: {len(all_points)}")
+    return tier1, tier2, tier3, tier4
 
-def write_header(tier1, tier2, tier3):
+def write_header(tier1, tier2, tier3, tier4):
     header_path = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
         "src", "core", "light_points_data.h"
     )
     
-    all_points = tier1 + tier2 + tier3
+    all_points = tier1 + tier2 + tier3 + tier4
     
     cpp_lines = [
         "#ifndef LIGHT_POINTS_DATA_H",
         "#define LIGHT_POINTS_DATA_H",
         "",
-        "// Authentic NASA Black Marble Golden Amber Light Dataset",
-        f"// Tier 1 (0 .. {len(tier1)-1}): Mega-Metropolitan Cores (Brilliant Golden Sparkle)",
-        f"// Tier 2 ({len(tier1)} .. {len(tier1)+len(tier2)-1}): Major Regional Cities (Warm Golden Amber)",
-        f"// Tier 3 ({len(tier1)+len(tier2)} .. {len(all_points)-1}): Crisp Towns & Road Corridors (Amber Stars)",
+        "// Authentic NASA Black Marble Golden Amber Light Dataset with Zoom-LOD",
+        f"// Tier 1 (0 .. {len(tier1)-1}): Mega-Metropolitan Cores (White-hot Golden Core)",
+        f"// Tier 2 ({len(tier1)} .. {len(tier1)+len(tier2)-1}): Major Regional Cities (Champagne Gold)",
+        f"// Tier 3 ({len(tier1)+len(tier2)} .. {len(tier1)+len(tier2)+len(tier3)-1}): Crisp Towns & Road Corridors (Warm Amber)",
+        f"// Tier 4 ({len(tier1)+len(tier2)+len(tier3)} .. {len(all_points)-1}): High-Res Zoom-In Detail Layer (Revealed when zoomed in)",
         "",
         "struct LightPoint {",
         "    float sinLat;",
@@ -207,6 +221,7 @@ def write_header(tier1, tier2, tier3):
     cpp_lines.append("")
     cpp_lines.append(f"const int light_tier1_count = {len(tier1)};")
     cpp_lines.append(f"const int light_tier2_count = {len(tier1) + len(tier2)};")
+    cpp_lines.append(f"const int light_tier3_count = {len(tier1) + len(tier2) + len(tier3)};")
     cpp_lines.append(f"const int light_points_count = {len(all_points)};")
     cpp_lines.append("")
     cpp_lines.append("#endif")
@@ -215,13 +230,13 @@ def write_header(tier1, tier2, tier3):
     with open(header_path, "w", encoding="utf-8") as f:
         f.write("\n".join(cpp_lines))
         
-    print(f"Successfully generated {header_path} with {len(all_points)} balanced golden points.")
+    print(f"Successfully generated {header_path} with {len(all_points)} LOD points.")
 
 if __name__ == "__main__":
     try:
         tiles = get_tiles()
-        tier1, tier2, tier3 = process_and_sample_lights(tiles)
-        write_header(tier1, tier2, tier3)
+        tier1, tier2, tier3, tier4 = process_and_sample_lights(tiles)
+        write_header(tier1, tier2, tier3, tier4)
     except Exception as e:
         import traceback
         traceback.print_exc()

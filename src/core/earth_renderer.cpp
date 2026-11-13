@@ -1117,21 +1117,15 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
         }
     }
 
-    // Draw Fading Motion Trail for the selected satellite (Photon Streamline / Motion Ribbon)
+    // Draw Tapered Linear-Gradient Motion Trail for the selected satellite (speed-reactive fading & narrowing wake)
     if (sat.isSelected) {
-        static const int MAX_TRAIL_STEPS = 6;
-        struct TrailSample {
-            float lat;
-            float lon;
-            float alt;
-            double simT;
-            int screenX;
-            int screenY;
-        };
-        static TrailSample s_trail[MAX_TRAIL_STEPS];
-        static int s_trailCount = 0;
         static uint32_t s_lastNameHash = 0;
-        static uint32_t s_lastMoveMs = 0;
+        static int s_prevSx = 0;
+        static int s_prevSy = 0;
+        static uint32_t s_prevMs = 0;
+        static bool s_hasPrev = false;
+        static float s_smoothVx = 0.0f;
+        static float s_smoothVy = 0.0f;
 
         uint32_t h = 2166136261u;
         if (sat.name) {
@@ -1141,82 +1135,127 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
             }
         }
 
-        double curT = (sat.continuousSimTime > 0.0) ? sat.continuousSimTime : (double)sat.simTime;
-        if (h != s_lastNameHash || (s_trailCount > 0 && fabs(curT - s_trail[0].simT) > 14400.0)) {
-            s_trailCount = 0;
+        uint32_t nowMs = millis();
+        if (h != s_lastNameHash) {
             s_lastNameHash = h;
-            s_lastMoveMs = 0;
+            s_hasPrev = false;
+            s_smoothVx = 0.0f;
+            s_smoothVy = 0.0f;
+            s_prevMs = nowMs;
         }
 
-        float curLat = (float)sat.currentPos.lat;
-        float curLon = (float)sat.currentPos.lon;
-        float curAlt = (float)sat.currentPos.alt;
-
         int curSx = -1, curSy = -1;
-        bool curOnScreen = projectOrthographic(curLat, curLon, curAlt, centerLat, centerLon, curSx, curSy);
+        bool curOnScreen = projectOrthographic(sat.currentPos.lat, sat.currentPos.lon, sat.currentPos.alt, centerLat, centerLon, curSx, curSy);
 
         if (curOnScreen) {
-            bool hasMoved = false;
-            if (s_trailCount == 0) {
-                hasMoved = true;
+            if (s_hasPrev) {
+                uint32_t dtMs = nowMs - s_prevMs;
+                if (dtMs > 0 && dtMs < 500) {
+                    float dtSec = (float)dtMs * 0.001f;
+                    float dx = (float)(curSx - s_prevSx);
+                    float dy = (float)(curSy - s_prevSy);
+                    float dispSq = dx * dx + dy * dy;
+
+                    // 过滤镜头剧烈切换或跨地球瞬间跳转产生的异常大跳变 (> 45px/frame)
+                    if (dispSq > 2025.0f) {
+                        s_smoothVx = 0.0f;
+                        s_smoothVy = 0.0f;
+                    } else {
+                        float instVx = dx / dtSec;
+                        float instVy = dy / dtSec;
+                        // 指数平滑滤波：保证方向丝滑稳定不闪烁，且静止时迅速衰减归零
+                        s_smoothVx = s_smoothVx * 0.62f + instVx * 0.38f;
+                        s_smoothVy = s_smoothVy * 0.62f + instVy * 0.38f;
+                    }
+                } else if (dtMs >= 500) {
+                    s_smoothVx = 0.0f;
+                    s_smoothVy = 0.0f;
+                }
             } else {
-                int dx = curSx - s_trail[0].screenX;
-                int dy = curSy - s_trail[0].screenY;
-                // 当屏幕位移 >= 2px 时记录新航迹点
-                if (dx * dx + dy * dy >= 4) {
-                    hasMoved = true;
-                }
+                s_hasPrev = true;
             }
 
-            uint32_t nowMs = millis();
-            if (hasMoved) {
-                int limit = (s_trailCount < MAX_TRAIL_STEPS) ? s_trailCount : (MAX_TRAIL_STEPS - 1);
-                for (int k = limit; k > 0; k--) {
-                    s_trail[k] = s_trail[k - 1];
-                }
-                s_trail[0] = {curLat, curLon, curAlt, curT, curSx, curSy};
-                if (s_trailCount < MAX_TRAIL_STEPS) s_trailCount++;
-                s_lastMoveMs = nowMs;
-            }
+            s_prevSx = curSx;
+            s_prevSy = curSy;
+            s_prevMs = nowMs;
 
-            // 若卫星停止位移超过 350ms，拖影迅速收拢清空，彻底杜绝静止残留
-            if (nowMs - s_lastMoveMs > 350 && s_trailCount > 0) {
-                s_trailCount--;
-            }
+            float speed = sqrtf(s_smoothVx * s_smoothVx + s_smoothVy * s_smoothVy);
 
-            // 绘制平滑流光轨迹线条（线宽由近及远平滑变细融入夜空，决不重复画深黑矩形图标分身）
-            if (s_trailCount >= 2 && (nowMs - s_lastMoveMs <= 800)) {
-                int p1x = curSx, p1y = curSy;
-                for (int i = 0; i < s_trailCount; i++) {
-                    int p2x, p2y;
-                    if (projectOrthographic(s_trail[i].lat, s_trail[i].lon, s_trail[i].alt, centerLat, centerLon, p2x, p2y)) {
-                        int segDistSq = (p2x - p1x) * (p2x - p1x) + (p2y - p1y) * (p2y - p1y);
-                        // 避免跨地球投影背面的破线
-                        if (segDistSq < 2000 && segDistSq >= 1) {
-                            float alpha = 1.0f - (float)i / (float)s_trailCount;
-                            uint16_t lineCol;
-                            if (sat.opsStatus == 'D') {
-                                // 再入等离子体流光尾迹 (橙红火光渐隐)
-                                lineCol = (i <= 1) ? TFT_YELLOW : ((i <= 3) ? TFT_ORANGE : _display->color565(190, 45, 15));
-                            } else {
-                                // 正常航天器流光线条
-                                uint8_t r = (uint8_t)(((sat.color >> 11) & 0x1F) * 8 * alpha);
-                                uint8_t g = (uint8_t)(((sat.color >> 5) & 0x3F) * 4 * alpha);
-                                uint8_t b = (uint8_t)((sat.color & 0x1F) * 8 * alpha);
-                                if (r < 25 && g < 25 && b < 25) {
-                                    r = 25; g = 35; b = 50; // 平滑融入暗夜深海底色
-                                }
-                                lineCol = _display->color565(r, g, b);
-                            }
-                            _canvas->drawLine(p1x, p1y, p2x, p2y, lineCol);
-                            if (i == 0) {
-                                _canvas->drawLine(p1x, p1y + 1, p2x, p2y + 1, lineCol);
+            // 当存在有效移动速度（> 6 px/s）时，绘制逐渐变淡、逐渐变细的线性渐变残影
+            if (speed > 6.0f) {
+                float dirX = -s_smoothVx / speed; // 拖影朝向运动反方向
+                float dirY = -s_smoothVy / speed;
+                float nx = -dirY;                 // 垂直于运动方向的法线
+                float ny = dirX;
+
+                // 速度越快，拖影越长 (6 px/s -> 0px, 高速飞掠可达 48px)
+                float trailLen = (speed - 6.0f) * 0.16f;
+                if (trailLen > 48.0f) trailLen = 48.0f;
+
+                if (trailLen >= 2.0f) {
+                    // 提取基础飞行器 RGB888 颜色
+                    uint8_t baseR = ((sat.color >> 11) & 0x1F) * 8;
+                    uint8_t baseG = ((sat.color >> 5) & 0x3F) * 4;
+                    uint8_t baseB = (sat.color & 0x1F) * 8;
+
+                    const float headHalfW = 2.4f; // 头部半宽 2.4px（总宽约 5px，贴合飞行器机身）
+                    int steps = (int)ceilf(trailLen);
+
+                    // 使用轻量级小缓存防止沿步进方向重复混合同一像素，确保线性渐变绝对平滑无斑块
+                    int lastPx = -9999, lastPy = -9999;
+
+                    for (int s = 1; s <= steps; s++) {
+                        float d = (float)s;
+                        float t = d / trailLen; // 0.0 (头部) -> 1.0 (尾尖)
+                        if (t > 1.0f) t = 1.0f;
+
+                        // 严格线性渐变：透明度由 0.72 线性降至 0，宽度由 headHalfW 线性收窄至 0
+                        float linearAlpha = (1.0f - t) * 0.72f;
+                        float curHalfW = headHalfW * (1.0f - t);
+
+                        float cx = (float)curSx + dirX * d;
+                        float cy = (float)curSy + dirY * d;
+
+                        uint8_t rCol = baseR, gCol = baseG, bCol = baseB;
+                        if (sat.opsStatus == 'D') {
+                            // 再入大气层烧毁状态：白黄炽焰线性过渡至橙红尾迹
+                            rCol = 255;
+                            gCol = (uint8_t)(220 * (1.0f - t) + 60 * t);
+                            bCol = (uint8_t)(120 * (1.0f - t));
+                        } else if (t < 0.25f) {
+                            // 紧贴机身前 25% 稍微混入白光高光，增强高速残影的视觉锐度
+                            float boost = (0.25f - t) * 1.6f; // 0.0 ~ 0.4
+                            rCol = (uint8_t)(baseR + (255 - baseR) * boost);
+                            gCol = (uint8_t)(baseG + (255 - baseG) * boost);
+                            bCol = (uint8_t)(baseB + (255 - baseB) * boost);
+                        }
+
+                        int maxW = (int)ceilf(curHalfW + 0.5f);
+                        for (int w = -maxW; w <= maxW; w++) {
+                            float absW = fabsf((float)w);
+                            float edgeFade = curHalfW + 0.5f - absW;
+                            if (edgeFade <= 0.0f) continue;
+                            if (edgeFade > 1.0f) edgeFade = 1.0f;
+
+                            int px = (int)lroundf(cx + nx * (float)w);
+                            int py = (int)lroundf(cy + ny * (float)w);
+
+                            // 仅跳过中心轴步进时完全重合的相同像素，法向不同像素均独立抗锯齿混合
+                            if (w == 0 && px == lastPx && py == lastPy) continue;
+                            if (w == 0) { lastPx = px; lastPy = py; }
+
+                            float finalAlpha = linearAlpha * edgeFade;
+                            if (finalAlpha > 0.02f) {
+                                blendPixelAlpha(_canvas, px, py, rCol, gCol, bCol, finalAlpha);
                             }
                         }
-                        p1x = p2x; p1y = p2y;
                     }
                 }
             }
+        } else {
+            s_hasPrev = false;
+            s_smoothVx = 0.0f;
+            s_smoothVy = 0.0f;
         }
     }
 
@@ -1570,9 +1609,27 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
     std::uint16_t* buffer = (std::uint16_t*)_canvas->getBuffer();
     if (!buffer) return;
 
-    // 经典 NASA Black Marble 暖金琥珀底色 + 璀璨都会白炽核心（消除泛绿，最繁华都会具备耀眼白光）
+    // 经典 NASA Black Marble 暖金琥珀底色 + 璀璨都会白炽核心 + 放大高清光污染细节 LOD
     // 时间机器调整期间始终全采样，夜景保持完整精细不闪烁
     const float ffBoost = 5.0f;
+
+    // 按缩放比例 _zoom 动态控制细节层次 (LOD)：
+    // 全景 (_zoom <= 1.2) 仅渲染 4600 骨干点，杜绝白雪粘连；
+    // 放大 (_zoom > 1.2) 平滑渐进释放 14000 个县镇毛细血管灯光，精准还原光污染参考图谱
+    int activeLightCount = light_tier3_count;
+    float lodFade = 0.0f;
+    if (_zoom > 1.2f) {
+        lodFade = (_zoom - 1.2f) / 1.4f;
+        if (lodFade > 1.0f) lodFade = 1.0f;
+        activeLightCount = light_tier3_count + (int)((light_points_count - light_tier3_count) * lodFade);
+    }
+
+    // 放大视图下的视锥外半球极速粗剔除阈值（仅在无俯仰角且球体大于屏幕时启用）
+    float minCosC = 0.0f;
+    if (zeroPitch && r > 150.0f) {
+        float ratio = 148.0f / r;
+        minCosC = sqrtf(1.0f - ratio * ratio);
+    }
 
     auto blendLight = [&](int px, int py, float factor, uint16_t addR, uint16_t addG, uint16_t addB) {
         if (px >= 0 && px < width && py >= 0 && py < height) {
@@ -1601,7 +1658,7 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
         }
     };
 
-    for (int i = 0; i < light_points_count; i++) {
+    for (int i = 0; i < activeLightCount; i++) {
         float sin_lat = light_points[i].sinLat;
         float cos_lat = light_points[i].cosLat;
         float sin_lon = light_points[i].sinLon;
@@ -1614,7 +1671,7 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
         if (cos_dist <= 0.05f) {
             float cos_dLon = cos_lon * cos_cLon + sin_lon * sin_cLon;
             float cos_c = sin_cLat * sin_lat + cos_cLat * cos_lat * cos_dLon;
-            if (zeroPitch && cos_c < 0.0f) continue;
+            if (zeroPitch && cos_c < minCosC) continue;
 
             float sin_dLon = sin_lon * cos_cLon - cos_lon * sin_cLon;
 
@@ -1639,16 +1696,20 @@ void EarthRenderer::drawLightPollution(double centerLat, double centerLon) {
                     if (factor > 1.0f) factor = 1.0f;
                     if (factor < 0.0f) factor = 0.0f;
 
-                    // 严谨采用单像素点阵绘制（绝不做十字邻域漫射，彻底避免大面积像素粘连成雪块）
+                    // 严谨采用单像素点阵绘制
                     if (i < light_tier1_count) {
                         // Tier 1: 最璀璨的超级大都会核心（耀眼白炽强光，R=30, G=54, B=14）
                         blendLight(outX, outY, factor, 30, 54, 14);
                     } else if (i < light_tier2_count) {
-                        // Tier 2: 暖金通透的大中城市（清透香槟金，R=22, G=36, B=5，中和背景绿感）
+                        // Tier 2: 暖金通透的大中城市（清透香槟金，R=22, G=36, B=5）
                         blendLight(outX, outY, factor, 22, 36, 5);
-                    } else {
+                    } else if (i < light_tier3_count) {
                         // Tier 3: 温暖星火城镇（温润金星，R=16, G=24, B=2）
                         blendLight(outX, outY, factor, 16, 24, 2);
+                    } else {
+                        // Tier 4: 放大视图细节市县/乡镇（随缩放逐渐清晰点亮，精准反映区域光污染分布）
+                        float detailFactor = factor * (0.45f + 0.55f * lodFade);
+                        blendLight(outX, outY, detailFactor, 15, 22, 2);
                     }
                 }
             }
