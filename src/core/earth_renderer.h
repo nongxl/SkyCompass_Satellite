@@ -154,6 +154,7 @@ public:
 
     // Helper functions for orthographic projection (lat/lon to screen pixel)
     bool projectOrthographic(double lat, double lon, double alt, double centerLat, double centerLon, int& outX, int& outY);
+    bool projectOrthographicFloat(double lat, double lon, double alt, double centerLat, double centerLon, float& outX, float& outY);
 
     // Project a 3D point in unit Earth Cartesian space (sphere radius = 1.0, North Pole = (0,0,1))
     // into screen pixel coordinates (outX, outY) and camera-space depth (outZ).

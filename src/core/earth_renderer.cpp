@@ -146,7 +146,7 @@ bool isSatelliteInShadow(double lat, double lon, double alt, double subLat, doub
     return dist_sq < (6371.0f * 6371.0f);
 }
 
-bool EarthRenderer::projectOrthographic(double lat, double lon, double alt, double centerLat, double centerLon, int& outX, int& outY) {
+bool EarthRenderer::projectOrthographicFloat(double lat, double lon, double alt, double centerLat, double centerLon, float& outX, float& outY) {
     if (!(lat >= -90.5 && lat <= 90.5 && lon >= -1080.0 && lon <= 1080.0 && alt > -6000.0 && alt < 1e9)) {
         return false;
     }
@@ -196,8 +196,18 @@ bool EarthRenderer::projectOrthographic(double lat, double lon, double alt, doub
     float rotatedX = x * _cosRoll - y_pitched * _sinRoll;
     float rotatedY = x * _sinRoll + y_pitched * _cosRoll;
 
-    outX = _centerX + _centerOffsetX + (int)rotatedX;
-    outY = _centerY + _centerOffsetY - (int)rotatedY;
+    outX = (float)(_centerX + _centerOffsetX) + rotatedX;
+    outY = (float)(_centerY + _centerOffsetY) - rotatedY;
+    return true;
+}
+
+bool EarthRenderer::projectOrthographic(double lat, double lon, double alt, double centerLat, double centerLon, int& outX, int& outY) {
+    float fx, fy;
+    if (!projectOrthographicFloat(lat, lon, alt, centerLat, centerLon, fx, fy)) {
+        return false;
+    }
+    outX = (int)fx;
+    outY = (int)fy;
     return true;
 }
 
@@ -1120,164 +1130,145 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
     // Draw Satellite Current Position & Speed-Reactive Tapered Motion Trail
     int sx, sy;
     if (projectOrthographic(sat.currentPos.lat, sat.currentPos.lon, sat.currentPos.alt, centerLat, centerLon, sx, sy)) {
-        // 1. 多卫星独立运动状态追踪（支持全景模式多星及聚焦模式锁定跟随，彻底免疫镜头旋转抵消）
-        struct SatMotionState {
-            uint32_t nameHash;
-            double prevLat;
-            double prevLon;
-            double prevAlt;
-            double prevSimT;
-            uint32_t prevMs;
-            float smoothVx;
-            float smoothVy;
-            bool valid;
-        };
-        static const int MAX_MOTION_TRACK = 32;
-        static SatMotionState s_motionStates[MAX_MOTION_TRACK] = {};
+        // 仅在 Sat View 模式下对焦点卫星生效，且需放大到一定倍率 (_zoom >= 1.8f)，避免全景卡顿与杂乱
+        static uint32_t s_trailNameHash = 0;
+        static double s_trailPrevLat = 0.0;
+        static double s_trailPrevLon = 0.0;
+        static double s_trailPrevAlt = 0.0;
+        static double s_trailPrevSimT = 0.0;
+        static uint32_t s_trailPrevMs = 0;
+        static float s_trailVx = 0.0f;
+        static float s_trailVy = 0.0;
+        static bool s_trailValid = false;
 
-        uint32_t h = 2166136261u;
-        if (sat.name) {
-            for (const char* p = sat.name; *p; ++p) {
-                h ^= (uint8_t)(*p);
-                h *= 16777619u;
+        if (sat.isSelected && _zoom >= 1.8f) {
+            uint32_t h = 2166136261u;
+            if (sat.name) {
+                for (const char* p = sat.name; *p; ++p) {
+                    h ^= (uint8_t)(*p);
+                    h *= 16777619u;
+                }
             }
-        }
 
-        uint32_t nowMs = millis();
-        SatMotionState* st = nullptr;
-        int oldestIdx = 0;
-        uint32_t oldestMs = 0xFFFFFFFFu;
-        for (int m = 0; m < MAX_MOTION_TRACK; m++) {
-            if (s_motionStates[m].valid && s_motionStates[m].nameHash == h) {
-                st = &s_motionStates[m];
-                break;
-            }
-            if (!s_motionStates[m].valid) {
-                st = &s_motionStates[m];
-                break;
-            }
-            if (s_motionStates[m].prevMs < oldestMs) {
-                oldestMs = s_motionStates[m].prevMs;
-                oldestIdx = m;
-            }
-        }
-        if (!st) st = &s_motionStates[oldestIdx];
+            uint32_t nowMs = millis();
+            double curT = (sat.continuousSimTime > 0.0) ? sat.continuousSimTime : (double)sat.simTime;
+            double dSimT = fabs(curT - s_trailPrevSimT);
 
-        double curT = (sat.continuousSimTime > 0.0) ? sat.continuousSimTime : (double)sat.simTime;
-
-        if (st->valid && st->nameHash == h) {
-            uint32_t dtMs = nowMs - st->prevMs;
-            if (dtMs > 0 && dtMs < 500) {
-                double dSimT = fabs(curT - st->prevSimT);
-                if (dSimT < 1e-4) {
-                    // 仿真时间暂停（未推进），平缓衰减归零
-                    st->smoothVx *= 0.65f;
-                    st->smoothVy *= 0.65f;
-                } else {
-                    // 核心关键：用【当前帧摄像头视角】去投影【上一帧卫星地理坐标】，算出相对于地球表面的真实屏幕飞行速度！
-                    // 这样即使摄像头死死锁定在卫星上方跟随转动，依然能精准算得拖影方向与速度
-                    int prevProjX = -1, prevProjY = -1;
-                    if (projectOrthographic(st->prevLat, st->prevLon, st->prevAlt, centerLat, centerLon, prevProjX, prevProjY)) {
-                        float dx = (float)(sx - prevProjX);
-                        float dy = (float)(sy - prevProjY);
-                        float dispSq = dx * dx + dy * dy;
-
-                        // 过滤超大时间跳变 (> 60px/frame)
-                        if (dispSq > 3600.0f) {
-                            st->smoothVx = 0.0f;
-                            st->smoothVy = 0.0f;
-                        } else {
+            // 切换卫星、帧间隔过长(>500ms)或大跨度时间跳跃(>1小时)时重置历史状态
+            if (!s_trailValid || h != s_trailNameHash || dSimT > 3600.0) {
+                s_trailNameHash = h;
+                s_trailVx = 0.0f;
+                s_trailVy = 0.0f;
+                s_trailValid = true;
+            } else {
+                uint32_t dtMs = nowMs - s_trailPrevMs;
+                if (dtMs >= 500) {
+                    s_trailVx = 0.0f;
+                    s_trailVy = 0.0f;
+                } else if (dtMs > 0) {
+                    if (dSimT < 1e-4) {
+                        // 仿真时间暂停或停止时快速收敛归零
+                        s_trailVx *= 0.45f;
+                        s_trailVy *= 0.45f;
+                    } else {
+                        // 用当前帧摄像头视角精确亚像素投影上一帧与当前帧地理坐标，消除相机跟随抵消与整数像素截断抖动
+                        float curFx = 0.0f, curFy = 0.0f;
+                        float prevFx = 0.0f, prevFy = 0.0f;
+                        if (projectOrthographicFloat(sat.currentPos.lat, sat.currentPos.lon, sat.currentPos.alt, centerLat, centerLon, curFx, curFy) &&
+                            projectOrthographicFloat(s_trailPrevLat, s_trailPrevLon, s_trailPrevAlt, centerLat, centerLon, prevFx, prevFy)) {
+                            float dx = curFx - prevFx;
+                            float dy = curFy - prevFy;
                             float dtSec = (float)dtMs * 0.001f;
                             float instVx = dx / dtSec;
                             float instVy = dy / dtSec;
-                            st->smoothVx = st->smoothVx * 0.52f + instVx * 0.48f;
-                            st->smoothVy = st->smoothVy * 0.52f + instVy * 0.48f;
-                        }
-                    }
-                }
-            } else if (dtMs >= 500) {
-                st->smoothVx = 0.0f;
-                st->smoothVy = 0.0f;
-            }
-        } else {
-            st->nameHash = h;
-            st->smoothVx = 0.0f;
-            st->smoothVy = 0.0f;
-            st->valid = true;
-        }
-
-        st->prevLat = sat.currentPos.lat;
-        st->prevLon = sat.currentPos.lon;
-        st->prevAlt = sat.currentPos.alt;
-        st->prevSimT = curT;
-        st->prevMs = nowMs;
-
-        // 2. 绘制速度驱动的线性渐变锥形残影（位于飞行器本体下方，逐渐变淡变细）
-        float speed = sqrtf(st->smoothVx * st->smoothVx + st->smoothVy * st->smoothVy);
-        if (speed > 3.5f) {
-            float dirX = -st->smoothVx / speed;
-            float dirY = -st->smoothVy / speed;
-            float nx = -dirY;
-            float ny = dirX;
-
-            // 速度越快，拖影越长 (3.5 px/s 起步，高速快进可达 48px)
-            float trailLen = (speed - 3.5f) * 0.24f;
-            if (trailLen > 48.0f) trailLen = 48.0f;
-
-            if (trailLen >= 1.5f) {
-                uint16_t trailSrcCol = isVisibleToObserver ? sat.color : _display->color565(130, 140, 155);
-                uint8_t baseR = ((trailSrcCol >> 11) & 0x1F) * 8;
-                uint8_t baseG = ((trailSrcCol >> 5) & 0x3F) * 4;
-                uint8_t baseB = (trailSrcCol & 0x1F) * 8;
-
-                const float headHalfW = 2.4f;
-                int steps = (int)ceilf(trailLen);
-                int lastPx = -9999, lastPy = -9999;
-
-                for (int s = 1; s <= steps; s++) {
-                    float d = (float)s;
-                    float t = d / trailLen;
-                    if (t > 1.0f) t = 1.0f;
-
-                    // 严格线性渐变：透明度由 0.80 线性渐淡至 0，宽度由 2.4px 线性渐细至 0
-                    float linearAlpha = (1.0f - t) * 0.80f;
-                    float curHalfW = headHalfW * (1.0f - t);
-
-                    float cx = (float)sx + dirX * d;
-                    float cy = (float)sy + dirY * d;
-
-                    uint8_t rCol = baseR, gCol = baseG, bCol = baseB;
-                    if (sat.opsStatus == 'D') {
-                        rCol = 255;
-                        gCol = (uint8_t)(220 * (1.0f - t) + 60 * t);
-                        bCol = (uint8_t)(120 * (1.0f - t));
-                    } else if (t < 0.25f) {
-                        float boost = (0.25f - t) * 1.6f;
-                        rCol = (uint8_t)(baseR + (255 - baseR) * boost);
-                        gCol = (uint8_t)(baseG + (255 - baseG) * boost);
-                        bCol = (uint8_t)(baseB + (255 - baseB) * boost);
-                    }
-
-                    int maxW = (int)ceilf(curHalfW + 0.5f);
-                    for (int w = -maxW; w <= maxW; w++) {
-                        float absW = fabsf((float)w);
-                        float edgeFade = curHalfW + 0.5f - absW;
-                        if (edgeFade <= 0.0f) continue;
-                        if (edgeFade > 1.0f) edgeFade = 1.0f;
-
-                        int px = (int)lroundf(cx + nx * (float)w);
-                        int py = (int)lroundf(cy + ny * (float)w);
-
-                        if (w == 0 && px == lastPx && py == lastPy) continue;
-                        if (w == 0) { lastPx = px; lastPy = py; }
-
-                        float finalAlpha = linearAlpha * edgeFade;
-                        if (finalAlpha > 0.02f) {
-                            blendPixelAlpha(_canvas, px, py, rCol, gCol, bCol, finalAlpha);
+                            s_trailVx = s_trailVx * 0.50f + instVx * 0.50f;
+                            s_trailVy = s_trailVy * 0.50f + instVy * 0.50f;
                         }
                     }
                 }
             }
+
+            s_trailPrevLat = sat.currentPos.lat;
+            s_trailPrevLon = sat.currentPos.lon;
+            s_trailPrevAlt = sat.currentPos.alt;
+            s_trailPrevSimT = curT;
+            s_trailPrevMs = nowMs;
+
+            // 绘制速度驱动的线性渐变锥形残影（位于飞行器本体下方，逐渐变淡变细）
+            float speed = sqrtf(s_trailVx * s_trailVx + s_trailVy * s_trailVy);
+            if (speed > 3.5f) {
+                float dirX = -s_trailVx / speed;
+                float dirY = -s_trailVy / speed;
+                float nx = -dirY;
+                float ny = dirX;
+
+                // 速度越快，拖影越长 (3.5 px/s 起步，高速快进可达 48px)
+                float trailLen = (speed - 3.5f) * 0.24f;
+                if (trailLen > 48.0f) trailLen = 48.0f;
+
+                if (trailLen >= 1.5f) {
+                    float zoomGain = (_zoom - 1.8f) * 1.5f + 0.45f;
+                    if (zoomGain > 1.0f) zoomGain = 1.0f;
+
+                    uint16_t trailSrcCol = isVisibleToObserver ? sat.color : _display->color565(130, 140, 155);
+                    uint8_t baseR = ((trailSrcCol >> 11) & 0x1F) * 8;
+                    uint8_t baseG = ((trailSrcCol >> 5) & 0x3F) * 4;
+                    uint8_t baseB = (trailSrcCol & 0x1F) * 8;
+
+                    const float headHalfW = 2.4f;
+                    int steps = (int)ceilf(trailLen);
+                    int lastPx = -9999, lastPy = -9999;
+
+                    for (int s = 1; s <= steps; s++) {
+                        float d = (float)s;
+                        float t = d / trailLen;
+                        if (t > 1.0f) t = 1.0f;
+
+                        // 严格线性渐变：透明度线性渐淡至 0，宽度由 2.4px 线性渐细至 0
+                        float linearAlpha = (1.0f - t) * 0.80f * zoomGain;
+                        float curHalfW = headHalfW * (1.0f - t);
+
+                        float cx = (float)sx + dirX * d;
+                        float cy = (float)sy + dirY * d;
+
+                        uint8_t rCol = baseR, gCol = baseG, bCol = baseB;
+                        if (sat.opsStatus == 'D') {
+                            rCol = 255;
+                            gCol = (uint8_t)(220 * (1.0f - t) + 60 * t);
+                            bCol = (uint8_t)(120 * (1.0f - t));
+                        } else if (t < 0.25f) {
+                            float boost = (0.25f - t) * 1.6f;
+                            rCol = (uint8_t)(baseR + (255 - baseR) * boost);
+                            gCol = (uint8_t)(baseG + (255 - baseG) * boost);
+                            bCol = (uint8_t)(baseB + (255 - baseB) * boost);
+                        }
+
+                        int maxW = (int)ceilf(curHalfW + 0.5f);
+                        for (int w = -maxW; w <= maxW; w++) {
+                            float absW = fabsf((float)w);
+                            float edgeFade = curHalfW + 0.5f - absW;
+                            if (edgeFade <= 0.0f) continue;
+                            if (edgeFade > 1.0f) edgeFade = 1.0f;
+
+                            int px = (int)lroundf(cx + nx * (float)w);
+                            int py = (int)lroundf(cy + ny * (float)w);
+
+                            if (w == 0 && px == lastPx && py == lastPy) continue;
+                            if (w == 0) { lastPx = px; lastPy = py; }
+
+                            float finalAlpha = linearAlpha * edgeFade;
+                            if (finalAlpha > 0.02f) {
+                                blendPixelAlpha(_canvas, px, py, rCol, gCol, bCol, finalAlpha);
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (sat.isSelected) {
+            // 焦点卫星存在但缩放倍率未达到阈值，重置追踪状态避免放大瞬间跳出假残影
+            s_trailValid = false;
+            s_trailVx = 0.0f;
+            s_trailVy = 0.0f;
         }
 
         // Render colorful if visible to observer, otherwise render gray
