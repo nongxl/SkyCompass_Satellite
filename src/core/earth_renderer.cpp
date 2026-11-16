@@ -1341,14 +1341,13 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
 
                 static float s_lastModelRollDeg = -28.0f;
                 float spdSq = s_trailVx * s_trailVx + s_trailVy * s_trailVy;
-                if (spdSq > 9.0f) {
-                    // 沿速度矢量方向自动调整航向滚转角（屏幕坐标系 Y 向下）
+                if (spdSq > 25.0f) {
+                    // 仅在有稳定明显位移(>5 px/s)时沿速度矢量平滑调整航向滚转角，避免低速微扰摆动
                     float targetRoll = -atan2f(s_trailVy, s_trailVx) * 57.29578f;
-                    // 最短角插值，避免跨 180° 突变
                     float diff = targetRoll - s_lastModelRollDeg;
                     while (diff > 180.0f) diff -= 360.0f;
                     while (diff < -180.0f) diff += 360.0f;
-                    s_lastModelRollDeg += diff * 0.25f;
+                    s_lastModelRollDeg += diff * 0.10f;
                 }
 
                 float modelRadius = 5.0f + blend * 13.0f;
@@ -1358,10 +1357,9 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
                     modelRadius += extraR;
                 }
 
-                // 伴飞微倾立体视角（带轻微自转呼吸微动，展现太阳能翼与舱体立体层次）
-                float sway = sinf((float)millis() * 0.0008f) * 6.0f;
-                float pitchDeg = 34.0f + sway * 0.4f;
-                float yawDeg = 24.0f + sway;
+                // 稳定三轴伴飞立体视角（无额外人工摆动）
+                const float pitchDeg = 34.0f;
+                const float yawDeg = 24.0f;
                 SatModel3DRenderer::drawModel(
                     _canvas,
                     modelId,

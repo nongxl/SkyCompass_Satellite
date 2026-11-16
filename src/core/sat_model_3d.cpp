@@ -129,7 +129,9 @@ void SatModel3DRenderer::drawModel(
 
     if (brightness > 1.0f) brightness = 1.0f;
 
-    // 2. 面片光照计算、背面剔除与深度收集
+    // 2. 面片光照计算、视口/退化三角形剔除、背面剔除与深度收集
+    const float cw = (float)canvas->width();
+    const float ch = (float)canvas->height();
     int visibleCount = 0;
     uint16_t fCount = def->faceCount;
     for (uint16_t i = 0; i < fCount; i++) {
@@ -140,11 +142,21 @@ void SatModel3DRenderer::drawModel(
         float sx1 = s_projX[i1], sy1 = s_projY[i1];
         float sx2 = s_projX[i2], sy2 = s_projY[i2];
 
-        // 屏幕坐标系 Y 向下，CCW 正面在屏幕叉积 < 0；双面标志 (0x01) 则跳过背面剔除
+        // 快速视口外剔除
+        if ((sx0 < 0.0f && sx1 < 0.0f && sx2 < 0.0f) ||
+            (sx0 >= cw && sx1 >= cw && sx2 >= cw) ||
+            (sy0 < 0.0f && sy1 < 0.0f && sy2 < 0.0f) ||
+            (sy0 >= ch && sy1 >= ch && sy2 >= ch)) {
+            continue;
+        }
+
+        float crossScreen = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
+        // 屏幕坐标系 Y 向下，CCW 正面在屏幕叉积 < 0；双面标志 (0x01) 跳过背面剔除，但跳过面积极小的退化三角形
         bool doubleSided = (f.flags & 0x01) != 0;
         if (!doubleSided) {
-            float crossScreen = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
-            if (crossScreen > 0.0f) continue;
+            if (crossScreen > -0.35f) continue;
+        } else if (fabsf(crossScreen) < 0.35f) {
+            continue;
         }
 
         // 计算三维空间法向量用于漫反射着色
@@ -170,11 +182,7 @@ void SatModel3DRenderer::drawModel(
             }
         }
 
-        float lit = 0.40f + 0.60f * ndotl;
-        if (f.flags & 0x02) {
-            // 太阳能翼金属暖色高光增强
-            lit = 0.48f + 0.65f * ndotl;
-        }
+        float lit = (f.flags & 0x02) ? (0.48f + 0.65f * ndotl) : (0.40f + 0.60f * ndotl);
         if (lit > 1.15f) lit = 1.15f;
 
         float rF = (float)f.r * lit * brightness;
@@ -189,13 +197,13 @@ void SatModel3DRenderer::drawModel(
             bF = lum * 1.18f;
         }
 
-        uint8_t r8 = (rF > 255.0f) ? 255 : (uint8_t)rF;
-        uint8_t g8 = (gF > 255.0f) ? 255 : (uint8_t)gF;
-        uint8_t b8 = (bF > 255.0f) ? 255 : (uint8_t)bF;
+        uint16_t r8 = (rF > 255.0f) ? 255 : (uint16_t)rF;
+        uint16_t g8 = (gF > 255.0f) ? 255 : (uint16_t)gF;
+        uint16_t b8 = (bF > 255.0f) ? 255 : (uint16_t)bF;
 
         s_sortFaces[visibleCount].faceIdx = i;
         s_sortFaces[visibleCount].depthZ = (s_rotZ[i0] + s_rotZ[i1] + s_rotZ[i2]) * 0.333333f;
-        s_sortFaces[visibleCount].color565 = canvas->color565(r8, g8, b8);
+        s_sortFaces[visibleCount].color565 = ((r8 & 0xF8) << 8) | ((g8 & 0xFC) << 3) | (b8 >> 3);
         visibleCount++;
     }
 

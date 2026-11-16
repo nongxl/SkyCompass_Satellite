@@ -125,14 +125,14 @@ def build_iss():
         m.add_panel_xz(rx, 0.015, -0.21, 0.08, 0.26, RAD_BLUE)
 
     # 4. Pressurized Habitation & Lab Modules along Z (Zvezda -> Zarya -> Unity -> Destiny -> Harmony)
-    m.add_cylinder_z(0.0, -0.02, -0.05, 0.068, 0.62, 6, WHITE)
-    m.add_cylinder_z(0.0, -0.02, -0.44, 0.055, 0.22, 6, SILVER) # Russian segment tail
-    m.add_cylinder_z(0.0, -0.02,  0.30, 0.058, 0.16, 6, WHITE)  # Harmony forward node
+    m.add_cylinder_z(0.0, -0.02, -0.05, 0.068, 0.62, 4, WHITE)
+    m.add_cylinder_z(0.0, -0.02, -0.44, 0.055, 0.22, 4, SILVER) # Russian segment tail
+    m.add_cylinder_z(0.0, -0.02,  0.30, 0.058, 0.16, 4, WHITE)  # Harmony forward node
     m.add_box(0.0, 0.055, -0.34, 0.025, 0.06, 0.025, DOCK_RING)  # Antenna/Dock highlight
 
     # 5. Columbus (+X) and Kibo (-X) lateral laboratory modules
-    m.add_cylinder_x( 0.17, -0.02, 0.22, 0.052, 0.22, 6, WHITE)
-    m.add_cylinder_x(-0.19, -0.02, 0.22, 0.055, 0.26, 6, WHITE)
+    m.add_cylinder_x( 0.17, -0.02, 0.22, 0.052, 0.22, 4, WHITE)
+    m.add_cylinder_x(-0.19, -0.02, 0.22, 0.055, 0.26, 4, WHITE)
     m.add_panel_xz(-0.22, -0.02, 0.33, 0.16, 0.10, SILVER) # Kibo exposed facility
 
     return m
@@ -147,18 +147,18 @@ def build_tiangong():
     ACCENT_BLU = (85, 150, 245)
 
     # 1. Tianhe Core Module along Z (-0.35 to +0.25) + Node Sphere/Box at +0.28
-    m.add_cylinder_z(0.0, 0.0, -0.05, 0.072, 0.56, 6, WHITE)
+    m.add_cylinder_z(0.0, 0.0, -0.05, 0.072, 0.56, 4, WHITE)
     m.add_box(0.0, 0.0, 0.27, 0.13, 0.13, 0.13, WHITE) # Node hub
     # Tianzhou cargo docked aft (-Z)
-    m.add_cylinder_z(0.0, 0.0, -0.45, 0.058, 0.24, 6, SILVER)
+    m.add_cylinder_z(0.0, 0.0, -0.45, 0.058, 0.24, 4, SILVER)
     # Shenzhou crewed spacecraft docked forward (+Z)
-    m.add_cylinder_z(0.0, 0.0,  0.46, 0.050, 0.24, 6, WHITE)
+    m.add_cylinder_z(0.0, 0.0,  0.46, 0.050, 0.24, 4, WHITE)
     m.add_panel_xz(-0.14, 0.0, 0.48, 0.16, 0.06, ACCENT_BLU)
     m.add_panel_xz( 0.14, 0.0, 0.48, 0.16, 0.06, ACCENT_BLU)
 
     # 2. Wentian (+X) and Mengtian (-X) Lab Modules forming iconic T-shape
-    m.add_cylinder_x( 0.28, 0.0, 0.27, 0.068, 0.44, 6, WHITE)
-    m.add_cylinder_x(-0.28, 0.0, 0.27, 0.068, 0.44, 6, WHITE)
+    m.add_cylinder_x( 0.28, 0.0, 0.27, 0.068, 0.44, 4, WHITE)
+    m.add_cylinder_x(-0.28, 0.0, 0.27, 0.068, 0.44, 4, WHITE)
 
     # 3. Massive double-ended flexible golden solar wings on Wentian & Mengtian tips
     for sx in (-0.54, 0.54):

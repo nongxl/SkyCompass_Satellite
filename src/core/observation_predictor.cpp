@@ -219,10 +219,10 @@ std::vector<PassEvent> ObservationPredictor::predictPasses(const TLEData& tle, d
         if (triggerPrediction || cancelPrediction) return passes;
         
         iterations++;
-        // 合理放宽看门狗喂狗与让出间隔（约每 18ms 让出 1 毫秒，远离 5,000ms WDT 超时），消除空睡开销
-        if ((iterations & 255) == 0) {
+        // 每 64 次轨道积分让出 2ms 给 Core 0 的 SPI DMA/WiFi 及 Core 1 渲染 Cache 窗口，消除后台计算时的交互卡顿
+        if ((iterations & 63) == 0) {
             esp_task_wdt_reset();
-            vTaskDelay(1);
+            vTaskDelay(2);
             if (ESP.getFreeHeap() < 4500 || ESP.getMaxAllocHeap() < 1200) {
                 break; // 堆内存安全熔断：及时刹车，防止底层 STL 申请内存失败抛出 bad_alloc 崩溃
             }
