@@ -7,6 +7,7 @@
 #include "sgp4_calc.h"
 #include "i18n.h"
 #include "santa_tracker.h"
+#include "sat_model_3d.h"
 #include <math.h>
 
 #define DEG_TO_RAD 0.017453292519943295769236907684886
@@ -1326,7 +1327,56 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
 
 
         } else {
-            drawSatelliteIcon(sx, sy, sat.iconType, drawColor, renderDark, intensity);
+            SatModelId modelId = sat.isSelected ? SatModel3DRenderer::resolveModelId(sat.name, (int)sat.iconType) : SAT_MODEL_NONE;
+            if (modelId != SAT_MODEL_NONE && _zoom > 1.6f) {
+                // 尺度连续生长 + 交叉淡化过渡 (_zoom 1.6f -> 2.4f)
+                float rawBlend = (_zoom - 1.6f) / 0.8f;
+                if (rawBlend > 1.0f) rawBlend = 1.0f;
+                float blend = rawBlend * rawBlend * (3.0f - 2.0f * rawBlend); // smoothstep 缓动
+
+                if (blend < 0.98f) {
+                    float iconFade = (1.0f - blend * 0.90f) * intensity;
+                    drawSatelliteIcon(sx, sy, sat.iconType, scaleColor(drawColor, iconFade), renderDark, iconFade);
+                }
+
+                static float s_lastModelRollDeg = -28.0f;
+                float spdSq = s_trailVx * s_trailVx + s_trailVy * s_trailVy;
+                if (spdSq > 9.0f) {
+                    // 沿速度矢量方向自动调整航向滚转角（屏幕坐标系 Y 向下）
+                    float targetRoll = -atan2f(s_trailVy, s_trailVx) * 57.29578f;
+                    // 最短角插值，避免跨 180° 突变
+                    float diff = targetRoll - s_lastModelRollDeg;
+                    while (diff > 180.0f) diff -= 360.0f;
+                    while (diff < -180.0f) diff += 360.0f;
+                    s_lastModelRollDeg += diff * 0.25f;
+                }
+
+                float modelRadius = 5.0f + blend * 13.0f;
+                if (_zoom > 2.4f) {
+                    float extraR = (_zoom - 2.4f) * 2.2f;
+                    if (extraR > 10.0f) extraR = 10.0f;
+                    modelRadius += extraR;
+                }
+
+                // 伴飞微倾立体视角（带轻微自转呼吸微动，展现太阳能翼与舱体立体层次）
+                float sway = sinf((float)millis() * 0.0008f) * 6.0f;
+                float pitchDeg = 34.0f + sway * 0.4f;
+                float yawDeg = 24.0f + sway;
+                SatModel3DRenderer::drawModel(
+                    _canvas,
+                    modelId,
+                    sx,
+                    sy,
+                    modelRadius,
+                    yawDeg,
+                    pitchDeg,
+                    s_lastModelRollDeg,
+                    blend * (0.78f + 0.22f * intensity),
+                    !isVisibleToObserver
+                );
+            } else {
+                drawSatelliteIcon(sx, sy, sat.iconType, drawColor, renderDark, intensity);
+            }
         }
 
         // 2. 空间站专属太空行走 (EVA Spacewalk) 彩蛋动效
