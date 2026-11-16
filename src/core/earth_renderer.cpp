@@ -1283,6 +1283,7 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
             drawColor = scaleColor(drawColor, intensity);
         }
         
+        float activeModelRadius = 0.0f;
         // 1. 空间碎片再入大气层烧毁动效 (若航天器处于脱轨坠毁状态 opsStatus == 'D'，如 Swift)
         if (sat.opsStatus == 'D') {
             uint32_t t = millis();
@@ -1350,16 +1351,17 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
                     s_lastModelRollDeg += diff * 0.10f;
                 }
 
-                float modelRadius = 5.0f + blend * 13.0f;
+                float modelRadius = 5.5f + blend * 14.5f;
                 if (_zoom > 2.4f) {
                     float extraR = (_zoom - 2.4f) * 2.2f;
                     if (extraR > 10.0f) extraR = 10.0f;
                     modelRadius += extraR;
                 }
+                activeModelRadius = modelRadius;
 
-                // 稳定三轴伴飞立体视角（无额外人工摆动）
-                const float pitchDeg = 34.0f;
-                const float yawDeg = 24.0f;
+                // NASA 经典斜俯视伴飞立体视角（充分展示桁架、八翼、白散热板与俄舱段纵深）
+                const float pitchDeg = 40.0f;
+                const float yawDeg = -32.0f;
                 SatModel3DRenderer::drawModel(
                     _canvas,
                     modelId,
@@ -1485,7 +1487,13 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
         if (sat.isRecentLaunchBatch && sat.shortName != nullptr) {
             displayName = sat.shortName;
         }
-        _canvas->drawString(displayName, sx + 8, sy - 4);
+        int labelX = sx + 8;
+        int labelY = sy - 4;
+        if (activeModelRadius > 0.0f) {
+            labelX = sx + (int)(activeModelRadius * 0.45f) + 4;
+            labelY = sy + (int)(activeModelRadius * 0.72f) + 4;
+        }
+        _canvas->drawString(displayName, labelX, labelY);
     }
 }
 

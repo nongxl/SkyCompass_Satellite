@@ -4,8 +4,8 @@
 #include <string.h>
 
 namespace {
-    static const int MAX_3D_VERTS = 280;
-    static const int MAX_3D_FACES = 340;
+    static const int MAX_3D_VERTS = 340;
+    static const int MAX_3D_ITEMS = 460;
 
     static float s_projX[MAX_3D_VERTS];
     static float s_projY[MAX_3D_VERTS];
@@ -13,12 +13,13 @@ namespace {
     static float s_rotX[MAX_3D_VERTS];
     static float s_rotY[MAX_3D_VERTS];
 
-    struct SortableFace {
-        uint16_t faceIdx;
+    struct SortablePrim {
+        uint16_t idx;
         float depthZ;
         uint16_t color565;
+        uint8_t isLine;
     };
-    static SortableFace s_sortFaces[MAX_3D_FACES];
+    static SortablePrim s_sortPrims[MAX_3D_ITEMS];
 
     inline bool strContainsIgnoreCase(const char* hay, const char* needle) {
         if (!hay || !needle) return false;
@@ -37,6 +38,10 @@ namespace {
             if (i == nlen) return true;
         }
         return false;
+    }
+
+    inline uint16_t packRGB565(uint16_t r8, uint16_t g8, uint16_t b8) {
+        return ((r8 & 0xF8) << 8) | ((g8 & 0xFC) << 3) | (b8 >> 3);
     }
 }
 
@@ -76,7 +81,8 @@ void SatModel3DRenderer::drawModel(
         default: return;
     }
 
-    if (!def || def->vertCount == 0 || def->vertCount > MAX_3D_VERTS || def->faceCount > MAX_3D_FACES) {
+    if (!def || def->vertCount == 0 || def->vertCount > MAX_3D_VERTS ||
+        (def->faceCount + def->lineCount) > MAX_3D_ITEMS) {
         return;
     }
 
@@ -126,13 +132,13 @@ void SatModel3DRenderer::drawModel(
     const float lx = 0.42f;
     const float ly = 0.62f;
     const float lz = 0.66f;
-
     if (brightness > 1.0f) brightness = 1.0f;
 
-    // 2. 面片光照计算、视口/退化三角形剔除、背面剔除与深度收集
     const float cw = (float)canvas->width();
     const float ch = (float)canvas->height();
     int visibleCount = 0;
+
+    // 2. 三角面片光照计算、视口/退化三角形剔除、背面剔除与深度收集
     uint16_t fCount = def->faceCount;
     for (uint16_t i = 0; i < fCount; i++) {
         SatTriFace3D f = def->faces[i];
@@ -142,7 +148,6 @@ void SatModel3DRenderer::drawModel(
         float sx1 = s_projX[i1], sy1 = s_projY[i1];
         float sx2 = s_projX[i2], sy2 = s_projY[i2];
 
-        // 快速视口外剔除
         if ((sx0 < 0.0f && sx1 < 0.0f && sx2 < 0.0f) ||
             (sx0 >= cw && sx1 >= cw && sx2 >= cw) ||
             (sy0 < 0.0f && sy1 < 0.0f && sy2 < 0.0f) ||
@@ -151,15 +156,13 @@ void SatModel3DRenderer::drawModel(
         }
 
         float crossScreen = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
-        // 屏幕坐标系 Y 向下，CCW 正面在屏幕叉积 < 0；双面标志 (0x01) 跳过背面剔除，但跳过面积极小的退化三角形
         bool doubleSided = (f.flags & 0x01) != 0;
         if (!doubleSided) {
-            if (crossScreen > -0.35f) continue;
-        } else if (fabsf(crossScreen) < 0.35f) {
+            if (crossScreen > -0.30f) continue;
+        } else if (fabsf(crossScreen) < 0.30f) {
             continue;
         }
 
-        // 计算三维空间法向量用于漫反射着色
         float ux = s_rotX[i1] - s_rotX[i0];
         float uy = s_rotY[i1] - s_rotY[i0];
         float uz = s_rotZ[i1] - s_rotZ[i0];
@@ -182,7 +185,7 @@ void SatModel3DRenderer::drawModel(
             }
         }
 
-        float lit = (f.flags & 0x02) ? (0.48f + 0.65f * ndotl) : (0.40f + 0.60f * ndotl);
+        float lit = (f.flags & 0x02) ? (0.48f + 0.65f * ndotl) : (0.42f + 0.58f * ndotl);
         if (lit > 1.15f) lit = 1.15f;
 
         float rF = (float)f.r * lit * brightness;
@@ -190,7 +193,6 @@ void SatModel3DRenderer::drawModel(
         float bF = (float)f.b * lit * brightness;
 
         if (inShadow) {
-            // 地球阴影区转换为冷蓝灰地照反射色调，保留明暗轮廓
             float lum = (rF * 0.299f + gF * 0.587f + bF * 0.114f) * 0.55f;
             rF = lum * 0.72f;
             gF = lum * 0.85f;
@@ -201,32 +203,78 @@ void SatModel3DRenderer::drawModel(
         uint16_t g8 = (gF > 255.0f) ? 255 : (uint16_t)gF;
         uint16_t b8 = (bF > 255.0f) ? 255 : (uint16_t)bF;
 
-        s_sortFaces[visibleCount].faceIdx = i;
-        s_sortFaces[visibleCount].depthZ = (s_rotZ[i0] + s_rotZ[i1] + s_rotZ[i2]) * 0.333333f;
-        s_sortFaces[visibleCount].color565 = ((r8 & 0xF8) << 8) | ((g8 & 0xFC) << 3) | (b8 >> 3);
+        s_sortPrims[visibleCount].idx = i;
+        s_sortPrims[visibleCount].depthZ = (s_rotZ[i0] + s_rotZ[i1] + s_rotZ[i2]) * 0.333333f;
+        s_sortPrims[visibleCount].color565 = packRGB565(r8, g8, b8);
+        s_sortPrims[visibleCount].isLine = 0;
         visibleCount++;
     }
 
-    // 3. 画家算法（按深度 Z 从远到近插入排序，-Z 最远，+Z 最近）
+    // 3. 收集锐利结构线条（仅在半径 >= 9px 时绘制边框/桁架线，避免缩小时糊成一团）
+    if (radiusPx >= 9.0f && def->lineCount > 0) {
+        uint16_t lCount = def->lineCount;
+        for (uint16_t i = 0; i < lCount; i++) {
+            SatLine3D ln = def->lines[i];
+            float sx0 = s_projX[ln.i0], sy0 = s_projY[ln.i0];
+            float sx1 = s_projX[ln.i1], sy1 = s_projY[ln.i1];
+            if ((sx0 < 0.0f && sx1 < 0.0f) || (sx0 >= cw && sx1 >= cw) ||
+                (sy0 < 0.0f && sy1 < 0.0f) || (sy0 >= ch && sy1 >= ch)) {
+                continue;
+            }
+            float dx = sx1 - sx0;
+            float dy = sy1 - sy0;
+            if (dx * dx + dy * dy < 1.5f) continue;
+
+            float rF = (float)ln.r * brightness;
+            float gF = (float)ln.g * brightness;
+            float bF = (float)ln.b * brightness;
+            if (inShadow) {
+                float lum = (rF * 0.299f + gF * 0.587f + bF * 0.114f) * 0.55f;
+                rF = lum * 0.72f;
+                gF = lum * 0.85f;
+                bF = lum * 1.18f;
+            }
+
+            uint16_t r8 = (rF > 255.0f) ? 255 : (uint16_t)rF;
+            uint16_t g8 = (gF > 255.0f) ? 255 : (uint16_t)gF;
+            uint16_t b8 = (bF > 255.0f) ? 255 : (uint16_t)bF;
+
+            s_sortPrims[visibleCount].idx = i;
+            s_sortPrims[visibleCount].depthZ = (s_rotZ[ln.i0] + s_rotZ[ln.i1]) * 0.5f + 0.006f;
+            s_sortPrims[visibleCount].color565 = packRGB565(r8, g8, b8);
+            s_sortPrims[visibleCount].isLine = 1;
+            visibleCount++;
+        }
+    }
+
+    // 4. 画家算法（按深度 Z 从远到近插入排序）
     for (int i = 1; i < visibleCount; i++) {
-        SortableFace key = s_sortFaces[i];
+        SortablePrim key = s_sortPrims[i];
         int j = i - 1;
-        while (j >= 0 && s_sortFaces[j].depthZ > key.depthZ) {
-            s_sortFaces[j + 1] = s_sortFaces[j];
+        while (j >= 0 && s_sortPrims[j].depthZ > key.depthZ) {
+            s_sortPrims[j + 1] = s_sortPrims[j];
             j--;
         }
-        s_sortFaces[j + 1] = key;
+        s_sortPrims[j + 1] = key;
     }
 
-    // 4. 光栅化填充三角面片
+    // 5. 光栅化填充三角面片与结构线段
     for (int i = 0; i < visibleCount; i++) {
-        SatTriFace3D f = def->faces[s_sortFaces[i].faceIdx];
-        canvas->fillTriangle(
-            (int)lroundf(s_projX[f.i0]), (int)lroundf(s_projY[f.i0]),
-            (int)lroundf(s_projX[f.i1]), (int)lroundf(s_projY[f.i1]),
-            (int)lroundf(s_projX[f.i2]), (int)lroundf(s_projY[f.i2]),
-            s_sortFaces[i].color565
-        );
+        if (s_sortPrims[i].isLine) {
+            SatLine3D ln = def->lines[s_sortPrims[i].idx];
+            canvas->drawLine(
+                (int)lroundf(s_projX[ln.i0]), (int)lroundf(s_projY[ln.i0]),
+                (int)lroundf(s_projX[ln.i1]), (int)lroundf(s_projY[ln.i1]),
+                s_sortPrims[i].color565
+            );
+        } else {
+            SatTriFace3D f = def->faces[s_sortPrims[i].idx];
+            canvas->fillTriangle(
+                (int)lroundf(s_projX[f.i0]), (int)lroundf(s_projY[f.i0]),
+                (int)lroundf(s_projX[f.i1]), (int)lroundf(s_projY[f.i1]),
+                (int)lroundf(s_projX[f.i2]), (int)lroundf(s_projY[f.i2]),
+                s_sortPrims[i].color565
+            );
+        }
     }
 }
-
