@@ -773,6 +773,9 @@ void predictorTask(void* parameter) {
                 uint32_t noradId = 0;
                 lockSatMutex();
                 tle = g_satellites[satIdx].tle;
+                if (g_satellites[satIdx].name.length() > 0) {
+                    tle.name = g_satellites[satIdx].name;
+                }
                 stdMag = g_satellites[satIdx].stdMag;
                 if (g_satellites[satIdx].type == SAT_TYPE_HAM) {
                     isRadioTarget = true;
@@ -937,6 +940,9 @@ void predictorTask(void* parameter) {
                 uint32_t noradId = 0;
                 lockSatMutex();
                 tle = g_satellites[satIdx].tle;
+                if (g_satellites[satIdx].name.length() > 0) {
+                    tle.name = g_satellites[satIdx].name;
+                }
                 stdMag = g_satellites[satIdx].stdMag;
                 if (g_satellites[satIdx].type == SAT_TYPE_HAM) {
                     isRadioTarget = true;
