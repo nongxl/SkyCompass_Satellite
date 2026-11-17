@@ -18,6 +18,7 @@ public:
     static bool hasBeacon(uint32_t noradId, const String& name, SatIconType icon);
     static const char* getBeaconTitle(uint32_t noradId, const String& name, SatIconType icon);
     static void playBeacon(uint32_t noradId, const String& name, SatIconType icon);
+    static void playQuindar();
     static void stop();
     static bool isPlaying();
 

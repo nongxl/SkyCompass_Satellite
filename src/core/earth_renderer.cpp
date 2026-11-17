@@ -8,6 +8,7 @@
 #include "i18n.h"
 #include "santa_tracker.h"
 #include "sat_model_3d.h"
+#include "space_weather_manager.h"
 #include <math.h>
 
 #define DEG_TO_RAD 0.017453292519943295769236907684886
@@ -582,6 +583,19 @@ void EarthRenderer::drawEarth(double centerLat, double centerLon, double userLat
     _canvas->fillCircle(circleX, circleY, _earthRadius, _display->color565(10, 20, 30));
     _canvas->drawCircle(circleX, circleY, _earthRadius, _display->color565(30, 60, 100));
     
+    // NASA 地球大气光轮 (Atmospheric Limb / Airglow): 双层超轻量微光晕环
+    uint16_t airglowInner = _display->color565(26, 68, 115);
+    uint16_t airglowOuter = _display->color565(10, 26, 52);
+    if (_visualMode == 1) { // 极光绿夜视
+        airglowInner = _display->color565(20, 95, 55);
+        airglowOuter = _display->color565(8, 42, 22);
+    } else if (_visualMode == 2) { // 红光夜视
+        airglowInner = _display->color565(95, 20, 20);
+        airglowOuter = _display->color565(42, 8, 8);
+    }
+    _canvas->drawCircle(circleX, circleY, _earthRadius + 1, airglowInner);
+    _canvas->drawCircle(circleX, circleY, _earthRadius + 2, airglowOuter);
+    
     // Draw continents
     drawContinents(centerLat, centerLon);
     
@@ -887,6 +901,8 @@ static void drawRadioTransmissionWave(LGFX_Sprite* canvas, int sx, int sy, uint1
 
 void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, double centerLon, double userLat, double userLon) {
     bool isVisibleToObserver = sat.isVisible;
+    float satTangentLat = 999.0f, satTangentLon = 0.0f;
+    bool hasTangentCoord = false;
 
     const OrbitCache* cache = sat.orbitCache;
     if (cache && cache->ring.size() >= 3) {
@@ -931,6 +947,23 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
                 minDistSq = dSq;
                 bestIdx = j;
             }
+        }
+
+        // 提取下一个轨道切向点（用于 NASA LVLH 航向与姿态实时对齐）
+        int nextTangentIdx = (bestIdx + 1) % M;
+        float ntx = ring[nextTangentIdx].tx;
+        float nty = ring[nextTangentIdx].ty;
+        float ntz = ring[nextTangentIdx].tz;
+        float nrKm = sqrtf(ntx * ntx + nty * nty + ntz * ntz);
+        if (nrKm > 100.0f) {
+            float nLatRad = asinf(ntz / nrKm);
+            float nLonRing = atan2f(nty, ntx);
+            float nLonRad = nLonRing - (float)alpha0;
+            while (nLonRad > (float)M_PI) nLonRad -= 2.0f * (float)M_PI;
+            while (nLonRad < -(float)M_PI) nLonRad += 2.0f * (float)M_PI;
+            satTangentLat = nLatRad * (float)RAD_TO_DEG;
+            satTangentLon = nLonRad * (float)RAD_TO_DEG;
+            hasTangentCoord = true;
         }
 
         auto projSeg = [&](int iA, int iB, float& outT, float& outDistSq) {
@@ -1128,10 +1161,10 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
         }
     }
 
-    // Draw Satellite Current Position & Speed-Reactive Tapered Motion Trail
+    // Draw Satellite Current Position (3D Model when zoomed in Sat View, otherwise compact 2D icon)
     int sx, sy;
     if (projectOrthographic(sat.currentPos.lat, sat.currentPos.lon, sat.currentPos.alt, centerLat, centerLon, sx, sy)) {
-        // 仅在 Sat View 模式下对焦点卫星生效，且需放大到一定倍率 (_zoom >= 1.8f)，避免全景卡顿与杂乱
+        // 仅在 Sat View 模式下对焦点卫星追踪轻量的航向速度矢量（用于 3D 模型顺轨朝向），已移除拖尾绘制以提升性能
         static uint32_t s_trailNameHash = 0;
         static double s_trailPrevLat = 0.0;
         static double s_trailPrevLon = 0.0;
@@ -1142,7 +1175,7 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
         static float s_trailVy = 0.0;
         static bool s_trailValid = false;
 
-        if (sat.isSelected && _zoom >= 1.8f) {
+        if (sat.isSelected && _zoom > 1.6f) {
             uint32_t h = 2166136261u;
             if (sat.name) {
                 for (const char* p = sat.name; *p; ++p) {
@@ -1155,7 +1188,6 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
             double curT = (sat.continuousSimTime > 0.0) ? sat.continuousSimTime : (double)sat.simTime;
             double dSimT = fabs(curT - s_trailPrevSimT);
 
-            // 切换卫星、帧间隔过长(>500ms)或大跨度时间跳跃(>1小时)时重置历史状态
             if (!s_trailValid || h != s_trailNameHash || dSimT > 3600.0) {
                 s_trailNameHash = h;
                 s_trailVx = 0.0f;
@@ -1166,25 +1198,14 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
                 if (dtMs >= 500) {
                     s_trailVx = 0.0f;
                     s_trailVy = 0.0f;
-                } else if (dtMs > 0) {
-                    if (dSimT < 1e-4) {
-                        // 仿真时间暂停或停止时快速收敛归零
-                        s_trailVx *= 0.45f;
-                        s_trailVy *= 0.45f;
-                    } else {
-                        // 用当前帧摄像头视角精确亚像素投影上一帧与当前帧地理坐标，消除相机跟随抵消与整数像素截断抖动
-                        float curFx = 0.0f, curFy = 0.0f;
-                        float prevFx = 0.0f, prevFy = 0.0f;
-                        if (projectOrthographicFloat(sat.currentPos.lat, sat.currentPos.lon, sat.currentPos.alt, centerLat, centerLon, curFx, curFy) &&
-                            projectOrthographicFloat(s_trailPrevLat, s_trailPrevLon, s_trailPrevAlt, centerLat, centerLon, prevFx, prevFy)) {
-                            float dx = curFx - prevFx;
-                            float dy = curFy - prevFy;
-                            float dtSec = (float)dtMs * 0.001f;
-                            float instVx = dx / dtSec;
-                            float instVy = dy / dtSec;
-                            s_trailVx = s_trailVx * 0.50f + instVx * 0.50f;
-                            s_trailVy = s_trailVy * 0.50f + instVy * 0.50f;
-                        }
+                } else if (dtMs > 0 && dSimT >= 1e-4) {
+                    float curFx = 0.0f, curFy = 0.0f;
+                    float prevFx = 0.0f, prevFy = 0.0f;
+                    if (projectOrthographicFloat(sat.currentPos.lat, sat.currentPos.lon, sat.currentPos.alt, centerLat, centerLon, curFx, curFy) &&
+                        projectOrthographicFloat(s_trailPrevLat, s_trailPrevLon, s_trailPrevAlt, centerLat, centerLon, prevFx, prevFy)) {
+                        float dtSec = (float)dtMs * 0.001f;
+                        s_trailVx = s_trailVx * 0.50f + ((curFx - prevFx) / dtSec) * 0.50f;
+                        s_trailVy = s_trailVy * 0.50f + ((curFy - prevFy) / dtSec) * 0.50f;
                     }
                 }
             }
@@ -1194,79 +1215,7 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
             s_trailPrevAlt = sat.currentPos.alt;
             s_trailPrevSimT = curT;
             s_trailPrevMs = nowMs;
-
-            // 绘制速度驱动的线性渐变锥形残影（位于飞行器本体下方，逐渐变淡变细）
-            float speed = sqrtf(s_trailVx * s_trailVx + s_trailVy * s_trailVy);
-            if (speed > 3.5f) {
-                float dirX = -s_trailVx / speed;
-                float dirY = -s_trailVy / speed;
-                float nx = -dirY;
-                float ny = dirX;
-
-                // 速度越快，拖影越长 (3.5 px/s 起步，高速快进可达 48px)
-                float trailLen = (speed - 3.5f) * 0.24f;
-                if (trailLen > 48.0f) trailLen = 48.0f;
-
-                if (trailLen >= 1.5f) {
-                    float zoomGain = (_zoom - 1.8f) * 1.5f + 0.45f;
-                    if (zoomGain > 1.0f) zoomGain = 1.0f;
-
-                    uint16_t trailSrcCol = isVisibleToObserver ? sat.color : _display->color565(130, 140, 155);
-                    uint8_t baseR = ((trailSrcCol >> 11) & 0x1F) * 8;
-                    uint8_t baseG = ((trailSrcCol >> 5) & 0x3F) * 4;
-                    uint8_t baseB = (trailSrcCol & 0x1F) * 8;
-
-                    const float headHalfW = 2.4f;
-                    int steps = (int)ceilf(trailLen);
-                    int lastPx = -9999, lastPy = -9999;
-
-                    for (int s = 1; s <= steps; s++) {
-                        float d = (float)s;
-                        float t = d / trailLen;
-                        if (t > 1.0f) t = 1.0f;
-
-                        // 严格线性渐变：透明度线性渐淡至 0，宽度由 2.4px 线性渐细至 0
-                        float linearAlpha = (1.0f - t) * 0.80f * zoomGain;
-                        float curHalfW = headHalfW * (1.0f - t);
-
-                        float cx = (float)sx + dirX * d;
-                        float cy = (float)sy + dirY * d;
-
-                        uint8_t rCol = baseR, gCol = baseG, bCol = baseB;
-                        if (sat.opsStatus == 'D') {
-                            rCol = 255;
-                            gCol = (uint8_t)(220 * (1.0f - t) + 60 * t);
-                            bCol = (uint8_t)(120 * (1.0f - t));
-                        } else if (t < 0.25f) {
-                            float boost = (0.25f - t) * 1.6f;
-                            rCol = (uint8_t)(baseR + (255 - baseR) * boost);
-                            gCol = (uint8_t)(baseG + (255 - baseG) * boost);
-                            bCol = (uint8_t)(baseB + (255 - baseB) * boost);
-                        }
-
-                        int maxW = (int)ceilf(curHalfW + 0.5f);
-                        for (int w = -maxW; w <= maxW; w++) {
-                            float absW = fabsf((float)w);
-                            float edgeFade = curHalfW + 0.5f - absW;
-                            if (edgeFade <= 0.0f) continue;
-                            if (edgeFade > 1.0f) edgeFade = 1.0f;
-
-                            int px = (int)lroundf(cx + nx * (float)w);
-                            int py = (int)lroundf(cy + ny * (float)w);
-
-                            if (w == 0 && px == lastPx && py == lastPy) continue;
-                            if (w == 0) { lastPx = px; lastPy = py; }
-
-                            float finalAlpha = linearAlpha * edgeFade;
-                            if (finalAlpha > 0.02f) {
-                                blendPixelAlpha(_canvas, px, py, rCol, gCol, bCol, finalAlpha);
-                            }
-                        }
-                    }
-                }
-            }
         } else if (sat.isSelected) {
-            // 焦点卫星存在但缩放倍率未达到阈值，重置追踪状态避免放大瞬间跳出假残影
             s_trailValid = false;
             s_trailVx = 0.0f;
             s_trailVy = 0.0f;
@@ -1341,14 +1290,55 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
                 }
 
                 static float s_lastModelRollDeg = -28.0f;
-                float spdSq = s_trailVx * s_trailVx + s_trailVy * s_trailVy;
-                if (spdSq > 25.0f) {
-                    // 仅在有稳定明显位移(>5 px/s)时沿速度矢量平滑调整航向滚转角，避免低速微扰摆动
-                    float targetRoll = -atan2f(s_trailVy, s_trailVx) * 57.29578f;
-                    float diff = targetRoll - s_lastModelRollDeg;
-                    while (diff > 180.0f) diff -= 360.0f;
-                    while (diff < -180.0f) diff += 360.0f;
-                    s_lastModelRollDeg += diff * 0.10f;
+                static bool s_hasModelRollInit = false;
+                static uint32_t s_modelLastSatHash = 0;
+
+                uint32_t satHash = 2166136261u;
+                if (sat.name) {
+                    for (const char* p = sat.name; *p; ++p) {
+                        satHash ^= (uint8_t)(*p);
+                        satHash *= 16777619u;
+                    }
+                }
+                bool isNewSatTarget = (satHash != s_modelLastSatHash);
+                if (isNewSatTarget) {
+                    s_modelLastSatHash = satHash;
+                }
+
+                float targetRoll = s_lastModelRollDeg;
+                bool hasValidTarget = false;
+
+                // 1. 优先使用 NASA 轨道几何切向投影（实时绝对切线，哪怕物理时间暂停或 1 倍速低速也能 100% 精准指向）
+                if (hasTangentCoord) {
+                    float curFx = 0.0f, curFy = 0.0f;
+                    float nextFx = 0.0f, nextFy = 0.0f;
+                    if (projectOrthographicFloat(sat.currentPos.lat, sat.currentPos.lon, sat.currentPos.alt, centerLat, centerLon, curFx, curFy) &&
+                        projectOrthographicFloat(satTangentLat, satTangentLon, sat.currentPos.alt, centerLat, centerLon, nextFx, nextFy)) {
+                        float dx = nextFx - curFx;
+                        float dy = nextFy - curFy;
+                        if (dx * dx + dy * dy > 0.0001f) {
+                            targetRoll = -atan2f(dy, dx) * 57.29578f;
+                            hasValidTarget = true;
+                        }
+                    }
+                }
+
+                // 2. 兜底备用：如果无轨道切向，利用时光机运动速度矢量
+                if (!hasValidTarget && (s_trailVx * s_trailVx + s_trailVy * s_trailVy > 1.0f)) {
+                    targetRoll = -atan2f(s_trailVy, s_trailVx) * 57.29578f;
+                    hasValidTarget = true;
+                }
+
+                if (hasValidTarget) {
+                    if (!s_hasModelRollInit || isNewSatTarget) {
+                        s_lastModelRollDeg = targetRoll;
+                        s_hasModelRollInit = true;
+                    } else {
+                        float diff = targetRoll - s_lastModelRollDeg;
+                        while (diff > 180.0f) diff -= 360.0f;
+                        while (diff < -180.0f) diff += 360.0f;
+                        s_lastModelRollDeg += diff * 0.15f;
+                    }
                 }
 
                 float modelRadius = 5.5f + blend * 14.5f;
@@ -1362,6 +1352,9 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
                 // NASA 经典斜俯视伴飞立体视角（充分展示桁架、八翼、白散热板与俄舱段纵深）
                 const float pitchDeg = 40.0f;
                 const float yawDeg = -32.0f;
+                // 半影区模型 (NASA Penumbra Model): 随半影因子平滑衰减光照强度
+                float penumbraFactor = (sat.shadowFactor > 0.0f) ? sat.shadowFactor : (!isVisibleToObserver ? 1.0f : 0.0f);
+                float modelBrightness = blend * (0.78f + 0.22f * intensity) * (1.0f - 0.65f * penumbraFactor);
                 SatModel3DRenderer::drawModel(
                     _canvas,
                     modelId,
@@ -1371,10 +1364,21 @@ void EarthRenderer::drawSatellite(const SatRenderData& sat, double centerLat, do
                     yawDeg,
                     pitchDeg,
                     s_lastModelRollDeg,
-                    blend * (0.78f + 0.22f * intensity),
-                    !isVisibleToObserver
+                    modelBrightness,
+                    (penumbraFactor >= 0.6f)
                 );
             } else {
+                if (sat.shadowFactor > 0.0f && isVisibleToObserver) {
+                    float litRatio = 1.0f - sat.shadowFactor;
+                    uint8_t r1 = ((drawColor >> 11) & 0x1F) * 8;
+                    uint8_t g1 = ((drawColor >> 5) & 0x3F) * 4;
+                    uint8_t b1 = (drawColor & 0x1F) * 8;
+                    uint8_t r = (uint8_t)(r1 * litRatio + 100.0f * sat.shadowFactor);
+                    uint8_t g = (uint8_t)(g1 * litRatio + 100.0f * sat.shadowFactor);
+                    uint8_t b = (uint8_t)(b1 * litRatio + 100.0f * sat.shadowFactor);
+                    drawColor = _display->color565(r, g, b);
+                    renderDark = (sat.shadowFactor >= 0.5f);
+                }
                 drawSatelliteIcon(sx, sy, sat.iconType, drawColor, renderDark, intensity);
             }
         }
@@ -2000,15 +2004,23 @@ void EarthRenderer::drawAuroras(double centerLat, double centerLon) {
     
     float alt_bot = 70.0f;
     float alt_top = 240.0f;
-    float maxAlpha = 0.60f;
+
+    // NOAA / NASA 空间天气极光卵 (Aurora Oval) 物理响应：
+    // Kp 地磁指数越高，极光椭圆区越向赤道方向扩张且光度越强
+    float kp = SpaceWeatherManager::getInstance().getKp();
+    float kpLatShift = (kp - 2.0f) * 1.8f;
+    if (kpLatShift < -3.0f) kpLatShift = -3.0f;
+    if (kpLatShift > 12.0f) kpLatShift = 12.0f;
+    float maxAlpha = 0.50f + 0.05f * kp;
+    if (maxAlpha > 0.90f) maxAlpha = 0.90f;
 
     float latitudes[] = { 66.5f, 72.5f, -66.5f, -72.5f };
     bool isNorth[] = { true, true, false, false };
 
     // Draw polar auroras for both hemispheres, each with two rings
     for (int r_idx = 0; r_idx < 4; r_idx++) {
-        float baseLat = latitudes[r_idx];
         bool north = isNorth[r_idx];
+        float baseLat = north ? (latitudes[r_idx] - kpLatShift) : (latitudes[r_idx] + kpLatShift);
 
         uint8_t r_bot = 10, g_bot = 160, b_bot = 40;
         uint8_t r_top, g_top, b_top;

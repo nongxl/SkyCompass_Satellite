@@ -17,7 +17,8 @@ public:
     static int drawWrappedText(LGFX_Sprite* canvas, String text, int x, int y, int maxW, int lineH, bool draw = true);
 
     // 在 Sprite 剪裁区域内绘制单行跑马灯滚动文本
-    static void drawScrollingText(LGFX_Sprite* canvas, const char* text, int x, int y, int maxWidth, uint16_t color);
+    // id: 可选的上下文识别符（例如行号或对象唯一ID），支持同屏多个滚动文本独立滚动
+    static void drawScrollingText(LGFX_Sprite* canvas, const char* text, int x, int y, int maxWidth, uint16_t color, int id = 0);
 };
 
 #endif // TEXT_UTILS_H

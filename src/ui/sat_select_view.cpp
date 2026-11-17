@@ -12,6 +12,10 @@
 #include "core/orbit_utils.h"
 #include "core/space_audio.h"
 #include "core/santa_tracker.h"
+#include "core/sat_model_3d.h"
+#include "core/attitude_estimator.h"
+
+extern AttitudeEstimator* attitude;
 
 extern volatile bool isDownloadingCustom;
 extern int getTotalSelectedSatelliteCount();
@@ -619,9 +623,11 @@ void SatSelectView::draw(LGFX_Sprite* canvas) {
                 unlockSatMutex();
             }
             
-            // Draw 3x Scaled Icon
+            // Draw 3D Preview Icon & Record Origin for Zoom-In Card
             int iconX = rightX + 21;
             int iconY = descY + 12;
+            _logoOriginX = iconX;
+            _logoOriginY = iconY;
             uint16_t satColor = selSat.color;
             SatIconType t = selSat.iconType;
             
@@ -637,125 +643,16 @@ void SatSelectView::draw(LGFX_Sprite* canvas) {
                 canvas->fillCircle(iconX + 15, iconY + 1, 2, TFT_RED);
                 canvas->drawPixel(iconX + 11, iconY - 3, canvas->color565(210, 180, 140));
                 canvas->drawPixel(iconX + 12, iconY - 4, canvas->color565(210, 180, 140));
-            } else if (t == ICON_STATION) {
-                canvas->fillRect(iconX - 6, iconY - 3, 15, 9, TFT_WHITE);
-                canvas->fillRect(iconX - 21, iconY - 9, 12, 21, satColor);
-                canvas->fillRect(iconX + 12, iconY - 9, 12, 21, satColor);
-            } else if (t == ICON_TELESCOPE) {
-                canvas->fillRect(iconX - 6, iconY - 9, 15, 21, TFT_WHITE);
-                canvas->fillRect(iconX - 9, iconY - 12, 21, 6, TFT_LIGHTGRAY);
-                canvas->fillRect(iconX - 18, iconY, 9, 6, satColor);
-                canvas->fillRect(iconX + 12, iconY, 9, 6, satColor);
-            } else if (t == ICON_DEEPSPACE) {
-                canvas->fillRect(iconX - 1, iconY - 15, 3, 31, satColor);
-                canvas->fillRect(iconX - 15, iconY - 1, 31, 3, satColor);
-                for (int i = -1; i <= 1; i++) {
-                    canvas->drawLine(iconX - 6 + i, iconY - 6, iconX + 6 + i, iconY + 6, TFT_WHITE);
-                    canvas->drawLine(iconX - 6 + i, iconY + 6, iconX + 6 + i, iconY - 6, TFT_WHITE);
-                }
-            } else if (t == ICON_ROCKET) {
-                canvas->fillRect(iconX - 5, iconY - 8, 11, 16, TFT_WHITE);
-                canvas->fillTriangle(iconX - 5, iconY - 8, iconX + 5, iconY - 8, iconX, iconY - 15, satColor);
-                canvas->fillRect(iconX - 5, iconY + 8, 4, 4, TFT_ORANGE);
-                canvas->fillRect(iconX + 2, iconY + 8, 4, 4, TFT_ORANGE);
-            } else if (t == ICON_DFH1) {
-                canvas->fillCircle(iconX, iconY, 9, TFT_WHITE);
-                canvas->drawLine(iconX - 6, iconY - 6, iconX - 18, iconY - 18, satColor);
-                canvas->drawLine(iconX + 6, iconY - 6, iconX + 18, iconY - 18, satColor);
-                canvas->drawLine(iconX - 6, iconY + 6, iconX - 18, iconY + 18, satColor);
-                canvas->drawLine(iconX + 6, iconY + 6, iconX + 18, iconY + 18, satColor);
-            } else if (t == ICON_BLUEWALKER3) {
-                canvas->fillRect(iconX - 3, iconY - 3, 9, 9, TFT_WHITE);
-                canvas->fillRect(iconX - 21, iconY - 9, 15, 21, satColor);
-                canvas->fillRect(iconX + 9, iconY - 9, 15, 21, satColor);
-                canvas->drawFastVLine(iconX - 15, iconY - 9, 21, TFT_BLACK);
-                canvas->drawFastVLine(iconX - 9, iconY - 9, 21, TFT_BLACK);
-                canvas->drawFastVLine(iconX + 15, iconY - 9, 21, TFT_BLACK);
-                canvas->drawFastVLine(iconX + 21, iconY - 9, 21, TFT_BLACK);
-                canvas->drawFastHLine(iconX - 21, iconY, 15, TFT_BLACK);
-                canvas->drawFastHLine(iconX + 9, iconY, 15, TFT_BLACK);
-            } else if (t == ICON_WEATHER) {
-                canvas->fillRect(iconX - 3, iconY - 6, 9, 15, TFT_WHITE);
-                canvas->drawLine(iconX - 6, iconY, iconX - 18, iconY - 6, satColor);
-                canvas->fillRect(iconX - 24, iconY - 12, 9, 9, satColor);
-                canvas->fillRect(iconX + 6, iconY - 3, 6, 3, satColor);
-                canvas->fillRect(iconX + 9, iconY - 6, 3, 3, satColor);
-            } else if (t == ICON_NAVIGATION) {
-                canvas->fillRect(iconX - 3, iconY - 6, 9, 15, TFT_WHITE);
-                canvas->fillRect(iconX - 24, iconY - 3, 9, 9, satColor);
-                canvas->fillRect(iconX + 15, iconY - 3, 9, 9, satColor);
-                canvas->drawFastHLine(iconX - 15, iconY + 1, 12, TFT_LIGHTGRAY);
-                canvas->drawFastHLine(iconX + 6, iconY + 1, 9, TFT_LIGHTGRAY);
-                canvas->fillRect(iconX - 1, iconY + 9, 3, 6, satColor);
-                canvas->fillCircle(iconX, iconY + 15, 3, satColor);
-            } else if (t == ICON_COMMUNICATION) {
-                canvas->fillCircle(iconX, iconY, 6, TFT_WHITE);
-                canvas->drawLine(iconX, iconY - 6, iconX - 9, iconY - 18, satColor);
-                canvas->drawLine(iconX, iconY - 6, iconX + 9, iconY - 18, satColor);
-                canvas->drawFastVLine(iconX, iconY + 6, 6, satColor);
-                canvas->drawFastHLine(iconX - 6, iconY + 12, 13, satColor);
-                canvas->drawFastHLine(iconX - 3, iconY + 13, 7, satColor);
-            } else if (t == ICON_DEBRIS) {
-                // Space Debris: regular solar grid panel on left, jagged broken lines in middle, small drifting squares on right
-                // 1. Regular panel on left
-                canvas->fillRect(iconX - 18, iconY - 6, 18, 13, satColor);
-                canvas->drawRect(iconX - 18, iconY - 6, 18, 13, TFT_BLACK);
-                canvas->drawFastHLine(iconX - 18, iconY, 18, TFT_BLACK);
-                canvas->drawFastVLine(iconX - 9, iconY - 6, 13, TFT_BLACK);
-                
-                // 2. Jagged edge and outline in middle
-                canvas->drawLine(iconX, iconY - 6, iconX + 12, iconY - 3, satColor);
-                canvas->drawLine(iconX + 12, iconY - 3, iconX + 6, iconY + 3, satColor);
-                canvas->drawLine(iconX + 6, iconY + 3, iconX + 15, iconY + 7, satColor);
-                canvas->drawLine(iconX + 15, iconY + 7, iconX, iconY + 7, satColor);
-                canvas->drawLine(iconX, iconY, iconX + 9, iconY + 2, satColor);
-                
-                // 3. Detached debris chunks on right
-                canvas->fillRect(iconX + 18, iconY - 9, 3, 3, satColor);
-                canvas->fillRect(iconX + 15, iconY + 12, 4, 3, satColor);
-                canvas->fillRect(iconX + 22, iconY + 2, 3, 4, satColor);
-            } else if (t == ICON_SPACEPLANE) {
-                // Spaceplane (X-37B) 3x — top-down delta wing, blunt nose, vertical tail
-                // Nose
-                canvas->fillRect(iconX - 3, iconY - 12, 9, 6, TFT_WHITE);
-                // Fuselage
-                canvas->fillRect(iconX - 6, iconY - 6, 15, 15, TFT_WHITE);
-                // Delta wings (left & right triangles at widest point)
-                canvas->fillTriangle(iconX - 12, iconY + 3, iconX - 3, iconY - 3, iconX - 3, iconY + 9, satColor);
-                canvas->fillTriangle(iconX + 15, iconY + 3, iconX + 6, iconY - 3, iconX + 6, iconY + 9, satColor);
-                // Vertical tail fin
-                canvas->drawFastVLine(iconX + 3, iconY + 9, 9, satColor);
-                canvas->drawFastHLine(iconX, iconY + 15, 9, satColor);
-            } else if (t == ICON_SOLAR_PROBE) {
-                // Solar Probe (Parker) 3x — wide heat shield disc + instrument boom + tiny solar wings
-                // Heat shield (flat ellipse)
-                canvas->fillEllipse(iconX, iconY - 3, 12, 9, TFT_LIGHTGRAY);
-                canvas->drawEllipse(iconX, iconY - 3, 12, 9, satColor);
-                // Instrument boom
-                canvas->drawFastVLine(iconX, iconY + 6, 9, TFT_WHITE);
-                // Tiny solar panels
-                canvas->fillRect(iconX - 9, iconY + 9, 6, 3, satColor);
-                canvas->fillRect(iconX + 4, iconY + 9, 6, 3, satColor);
-            } else if (t == ICON_LANDER) {
-                // Lander 3x — hexagonal body + top antenna + three landing legs with foot pads
-                // Antenna
-                canvas->drawFastVLine(iconX, iconY - 12, 6, satColor);
-                canvas->drawPixel(iconX - 1, iconY - 12, satColor);
-                canvas->drawPixel(iconX + 1, iconY - 12, satColor);
-                // Main body
-                canvas->fillRect(iconX - 6, iconY - 6, 15, 12, TFT_WHITE);
-                // Three legs
-                canvas->drawLine(iconX - 6, iconY + 6, iconX - 12, iconY + 12, satColor);
-                canvas->drawLine(iconX + 1, iconY + 6, iconX + 1,  iconY + 12, satColor);
-                canvas->drawLine(iconX + 8, iconY + 6, iconX + 14, iconY + 12, satColor);
-                // Foot pads
-                canvas->drawFastHLine(iconX - 15, iconY + 12, 6, satColor);
-                canvas->drawFastHLine(iconX - 1, iconY + 13, 4, satColor);
-                canvas->drawFastHLine(iconX + 12, iconY + 12, 6, satColor);
             } else {
-                canvas->fillRect(iconX - 3, iconY - 3, 9, 9, TFT_WHITE);
-                canvas->fillRect(iconX - 15, iconY - 3, 9, 9, satColor);
-                canvas->fillRect(iconX - 6, iconY - 1, 3, 3, TFT_LIGHTGRAY);
+                SatModelId encModelId = SatModel3DRenderer::resolveModelId(selSat.name.c_str(), (int)t);
+                float encYaw = -32.0f;
+                float encPitch = 30.0f;
+                if (attitude) {
+                    AttitudeData att = attitude->getAttitude();
+                    encYaw -= att.roll * 0.35f;
+                    encPitch -= att.pitch * 0.35f;
+                }
+                SatModel3DRenderer::drawModel(canvas, encModelId, iconX, iconY, 15.0f, encYaw, encPitch, -10.0f, 1.0f, false);
             }
             
             TextUtils::drawScrollingText(canvas, selSat.name.c_str(), rightX + 48, descY + 6, width - rightX - 48 - 4, selSat.color);
@@ -1773,8 +1670,11 @@ void SatSelectView::draw(LGFX_Sprite* canvas) {
                             canvas->drawString(hBuf, width - altW - 2 + slideX, memY + s * 13);
                         }
                         
-                        int maxW = obj.lastGeoValid ? (width - rightX - altW - 4) : (width - rightX - 4);
-                        TextUtils::drawScrollingText(canvas, lineText.c_str(), rightX + slideX, memY + s * 13, maxW, TFT_LIGHTGRAY);
+                        // 右侧文字可用宽度：若显示高度则预留 altW 及其左侧留白
+                        int maxW = obj.lastGeoValid ? (width - rightX - altW - 8) : (width - rightX - 4);
+                        if (maxW < 30) maxW = 30;
+                        // 传入 s+1 作为跑马灯 slot id，使 5 个条目具备独立的滚动时序与状态
+                        TextUtils::drawScrollingText(canvas, lineText.c_str(), rightX + slideX, memY + s * 13, maxW, TFT_LIGHTGRAY, (int)(s + 1));
                     }
                     canvas->clearClipRect();
                     
@@ -1900,9 +1800,10 @@ void SatSelectView::draw(LGFX_Sprite* canvas) {
             drawHotKey(isZh ? "刷新星历[w]" : "Refresh GP[w]", 'w', x + 112, ty); ty += 14;
             
             drawHotKey(isZh ? "分类筛选[f]" : "Filter[f]", 'f', x + 8, ty);
-            drawHotKey(isZh ? "主题模式[Tab]" : "Theme[Tab]", 't', x + 112, ty); ty += 14;
+            drawHotKey(isZh ? "3D预览[+/-]" : "3D View[+/-]", '=', x + 112, ty); ty += 14;
 
-            drawHotKey(isZh ? "返回地图[Esc]" : "Exit[Esc]", 'x', x + 8, ty); ty += 14;
+            drawHotKey(isZh ? "主题模式[Tab]" : "Theme[Tab]", 't', x + 8, ty);
+            drawHotKey(isZh ? "返回地图[Esc]" : "Exit[Esc]", 'x', x + 112, ty); ty += 14;
 
         } else {
             if (recentLaunchInObjectsView) {
@@ -1935,6 +1836,144 @@ void SatSelectView::draw(LGFX_Sprite* canvas) {
     
     // 绘制分类筛选弹窗
     drawCategoryFilterDialog(canvas);
+
+    // 绘制全屏 3D 360° 检视弹窗（最高图层）
+    if (_inspect3DOpen) {
+        draw3DInspectModal(canvas);
+    }
+}
+
+void SatSelectView::open3DInspect(const String& satName, int iconType, uint16_t color) {
+    _inspectSatName = satName;
+    _inspectIconType = iconType;
+    _inspectColor = color;
+    _inspectTargetYaw = -32.0f;
+    _inspectTargetPitch = 30.0f;
+    _inspectYaw = -32.0f;
+    _inspectPitch = 30.0f;
+    _inspectRoll = -10.0f;
+    _inspectZoom = 1.0f;
+    _inspectTargetZoom = 1.0f;
+    _inspectClosing = false;
+    _inspectAnimStartMs = millis();
+    _inspectAnimProgress = 0.0f;
+    _inspect3DOpen = true;
+}
+
+void SatSelectView::close3DInspect() {
+    if (_inspect3DOpen && !_inspectClosing) {
+        _inspectClosing = true;
+        _inspectAnimStartMs = millis();
+    }
+}
+
+void SatSelectView::rotate3DInspect(float dYaw, float dPitch) {
+    _inspectTargetYaw += dYaw;
+    _inspectTargetPitch += dPitch;
+    if (_inspectTargetPitch > 85.0f) _inspectTargetPitch = 85.0f;
+    if (_inspectTargetPitch < -85.0f) _inspectTargetPitch = -85.0f;
+}
+
+void SatSelectView::zoom3DInspect(float dZoom) {
+    _inspectTargetZoom += dZoom;
+    if (_inspectTargetZoom < 0.45f) _inspectTargetZoom = 0.45f;
+    if (_inspectTargetZoom > 2.40f) _inspectTargetZoom = 2.40f;
+}
+
+void SatSelectView::reset3DInspect() {
+    _inspectTargetYaw = -32.0f;
+    _inspectTargetPitch = 30.0f;
+    _inspectTargetZoom = 1.0f;
+}
+
+void SatSelectView::draw3DInspectModal(LGFX_Sprite* canvas) {
+    if (!canvas) return;
+    int w = canvas->width();
+    int h = canvas->height();
+
+    // 平滑计算从百科 Logo 原点展开/收起的缓动进度 (220ms)
+    float rawP = (float)(millis() - _inspectAnimStartMs) / 220.0f;
+    if (rawP > 1.0f) rawP = 1.0f;
+    if (rawP < 0.0f) rawP = 0.0f;
+
+    float easeP = _inspectClosing
+        ? (1.0f - (1.0f - (1.0f - rawP)) * (1.0f - (1.0f - rawP)) * (1.0f - (1.0f - rawP)))
+        : (1.0f - (1.0f - rawP) * (1.0f - rawP) * (1.0f - rawP));
+    if (_inspectClosing) {
+        easeP = (1.0f - rawP) * (1.0f - rawP) * (1.0f - rawP);
+        if (rawP >= 1.0f) {
+            _inspect3DOpen = false;
+            _inspectClosing = false;
+            return;
+        }
+    }
+    _inspectAnimProgress = easeP;
+
+    // 卡片目标居中矩形 (188x112)，原点为百科 Logo 窗口 (_logoOriginX, _logoOriginY)
+    const int dstW = 188;
+    const int dstH = 112;
+    const int dstX = (w - dstW) / 2;
+    const int dstY = (h - dstH) / 2;
+
+    const int srcW = 34;
+    const int srcH = 26;
+    const int srcX = _logoOriginX - srcW / 2;
+    const int srcY = _logoOriginY - srcH / 2;
+
+    int curX = srcX + (int)((dstX - srcX) * easeP);
+    int curY = srcY + (int)((dstY - srcY) * easeP);
+    int curW = srcW + (int)((dstW - srcW) * easeP);
+    int curH = srcH + (int)((dstH - srcH) * easeP);
+
+    // 淡暗背景遮罩与卡片外阴影
+    canvas->fillRoundRect(curX + 2, curY + 2, curW, curH, 6, canvas->color565(6, 10, 18));
+    canvas->fillRoundRect(curX, curY, curW, curH, 6, canvas->color565(10, 14, 24));
+    canvas->drawRoundRect(curX, curY, curW, curH, 6, canvas->color565(75, 130, 210));
+
+    int cx = curX + curW / 2;
+    int cy = curY + curH / 2 + (int)(4.0f * easeP);
+
+    // 方向键大范围视角 + IMU 传感器小范围相机视角（与地球仪一致，取消自动旋转）
+    float imuYawOff = 0.0f;
+    float imuPitchOff = 0.0f;
+    float imuRollOff = 0.0f;
+    if (attitude) {
+        AttitudeData att = attitude->getAttitude();
+        float cRoll = att.roll;
+        float cPitch = att.pitch;
+        if (cRoll > 55.0f) cRoll = 55.0f;
+        if (cRoll < -55.0f) cRoll = -55.0f;
+        if (cPitch > 55.0f) cPitch = 55.0f;
+        if (cPitch < -55.0f) cPitch = -55.0f;
+        imuYawOff = -cRoll * 0.65f;
+        imuPitchOff = -cPitch * 0.65f;
+        imuRollOff = -cRoll * 0.18f;
+    }
+
+    float goalYaw = _inspectTargetYaw + imuYawOff;
+    float goalPitch = _inspectTargetPitch + imuPitchOff;
+    if (goalPitch > 88.0f) goalPitch = 88.0f;
+    if (goalPitch < -88.0f) goalPitch = -88.0f;
+
+    _inspectYaw += (goalYaw - _inspectYaw) * 0.28f;
+    _inspectPitch += (goalPitch - _inspectPitch) * 0.28f;
+    _inspectRoll += ((-10.0f + imuRollOff) - _inspectRoll) * 0.24f;
+    _inspectZoom += (_inspectTargetZoom - _inspectZoom) * 0.28f;
+
+    float curRadius = (15.0f + (40.0f * _inspectZoom - 15.0f) * easeP);
+
+    canvas->setClipRect(curX + 1, curY + 1, curW - 2, curH - 2);
+    SatModelId mId = SatModel3DRenderer::resolveModelId(_inspectSatName.c_str(), _inspectIconType);
+    SatModel3DRenderer::drawModel(canvas, mId, cx, cy, curRadius, _inspectYaw, _inspectPitch, _inspectRoll, 1.0f, false);
+
+    // 卡片顶部仅保留居中卫星名称（不显示操作说明）
+    if (easeP > 0.35f) {
+        canvas->setTextSize(1);
+        canvas->setTextColor(_inspectColor ? _inspectColor : TFT_WHITE);
+        int tw = canvas->textWidth(_inspectSatName.c_str());
+        canvas->drawString(_inspectSatName.c_str(), cx - tw / 2, curY + 5);
+    }
+    canvas->clearClipRect();
 }
 
 

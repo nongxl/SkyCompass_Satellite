@@ -44,6 +44,11 @@ static const SpaceAudio::ToneNote SEQ_CHIRP[] = {
     {0, 100}
 };
 
+// 5. 阿波罗经典 Quindar Tone (NASA 标志性 2525Hz 纯音，用于 RF 遥测抓包仪式感提示)
+static const SpaceAudio::ToneNote SEQ_RF_QUINDAR[] = {
+    {2525, 150}
+};
+
 const SpaceAudio::ToneNote* SpaceAudio::s_currentSequence = nullptr;
 size_t SpaceAudio::s_sequenceLength = 0;
 size_t SpaceAudio::s_currentStep = 0;
@@ -52,7 +57,7 @@ bool SpaceAudio::s_isPlaying = false;
 
 void SpaceAudio::begin() {
     M5Cardputer.Speaker.begin();
-    M5Cardputer.Speaker.setVolume(100);
+    M5Cardputer.Speaker.setVolume(180);
     s_isPlaying = false;
     s_currentSequence = nullptr;
     s_sequenceLength = 0;
@@ -90,7 +95,7 @@ void SpaceAudio::startSequence(const ToneNote* seq, size_t len) {
     if (!seq || len == 0) return;
 
     M5Cardputer.Speaker.begin();
-    M5Cardputer.Speaker.setVolume(120);
+    M5Cardputer.Speaker.setVolume(180);
 
     s_currentSequence = seq;
     s_sequenceLength = len;
@@ -115,6 +120,10 @@ void SpaceAudio::playBeacon(uint32_t noradId, const String& name, SatIconType ic
     } else {
         startSequence(SEQ_CHIRP, sizeof(SEQ_CHIRP) / sizeof(SEQ_CHIRP[0]));
     }
+}
+
+void SpaceAudio::playQuindar() {
+    startSequence(SEQ_RF_QUINDAR, sizeof(SEQ_RF_QUINDAR) / sizeof(SEQ_RF_QUINDAR[0]));
 }
 
 void SpaceAudio::stop() {

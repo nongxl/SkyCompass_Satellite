@@ -89,6 +89,9 @@ struct SatRenderData {
 
     // Operational status ('+' active, 'D' decayed/re-entering, etc.)
     char opsStatus = '+';
+
+    // Earth shadow penumbra factor: 0.0 (full sunlight) to 1.0 (full umbra shadow)
+    float shadowFactor = 0.0f;
 };
 
 class EarthRenderer {

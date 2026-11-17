@@ -169,7 +169,7 @@ int TextUtils::drawWrappedText(LGFX_Sprite* canvas, String text, int x, int y, i
     return lines;
 }
 
-void TextUtils::drawScrollingText(LGFX_Sprite* canvas, const char* text, int x, int y, int maxWidth, uint16_t color) {
+void TextUtils::drawScrollingText(LGFX_Sprite* canvas, const char* text, int x, int y, int maxWidth, uint16_t color, int id) {
     if (!canvas || !text) return;
     canvas->setTextColor(color);
     int textWidth = canvas->textWidth(text);
@@ -178,15 +178,36 @@ void TextUtils::drawScrollingText(LGFX_Sprite* canvas, const char* text, int x, 
         return;
     }
     
-    // 选中文本变化检测：切换条目时立即复位动画，确保总是从原位（居左）开始
-    static String s_lastText = "";
-    static unsigned long s_lastChangeMs = 0;
-    static int s_lastY = -1;
+    // 选中文本变化检测：多槽位支持（最多缓存 8 个并发滚动槽位，以 id 索引，确保同一屏多个条目独立跑马灯）
+    struct ScrollSlot {
+        int id = -1;
+        int lastY = -1;
+        String lastText = "";
+        unsigned long lastChangeMs = 0;
+    };
+    static ScrollSlot s_slots[8];
+    
+    int slotIdx = -1;
+    for (int i = 0; i < 8; i++) {
+        if (s_slots[i].id == id) {
+            slotIdx = i;
+            break;
+        }
+    }
+    if (slotIdx == -1) {
+        // 分配空闲或按 id % 8 兜底
+        slotIdx = (id >= 0 && id < 8) ? id : (abs(id) % 8);
+        s_slots[slotIdx].id = id;
+        s_slots[slotIdx].lastText = "";
+        s_slots[slotIdx].lastY = -1;
+    }
+    
+    ScrollSlot& slot = s_slots[slotIdx];
     unsigned long now = millis();
-    if (s_lastY != y || s_lastText != text) {
-        s_lastText = text;
-        s_lastY = y;
-        s_lastChangeMs = now;
+    if (slot.lastY != y || slot.lastText != text) {
+        slot.lastText = text;
+        slot.lastY = y;
+        slot.lastChangeMs = now;
     }
     
     int maxScroll = textWidth - maxWidth;
@@ -197,7 +218,7 @@ void TextUtils::drawScrollingText(LGFX_Sprite* canvas, const char* text, int x, 
     int returnDurationMs = 500; // 平滑返回起点的动画时长
     
     int totalCycleMs = holdStartMs + scrollDurationMs + holdEndMs + returnDurationMs;
-    unsigned long elapsed = now - s_lastChangeMs;
+    unsigned long elapsed = now - slot.lastChangeMs;
     int phase = elapsed % totalCycleMs;
     
     float offset = 0.0f;

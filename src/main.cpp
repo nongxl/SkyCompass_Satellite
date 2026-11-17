@@ -14,6 +14,7 @@
 #include "core/image_utils.h"
 #include "core/spring_animator.h"
 #include "core/santa_tracker.h"
+#include "core/space_weather_manager.h"
 
 // Helper to convert UTC date/time to Unix timestamp
 uint32_t convertGNSSDateToUnix(int year, int month, int day, int hour, int min, int sec) {
@@ -2095,6 +2096,9 @@ void networkTaskImpl(void* parameter) {
             }
             fetchFrequencies();
         }
+
+        // 3.6 同步 NOAA 空间天气 Kp 地磁指数 (微型请求，超时仅 3 秒，失败静默保留原值)
+        SpaceWeatherManager::getInstance().syncFromNetwork();
         
         if (updated) {
             LOG_I("APP", "TLE Data is ready and models updated!");
@@ -2406,12 +2410,13 @@ void setup() {
           (unsigned int)ESP.getFreeHeap(), (unsigned int)ESP.getMaxAllocHeap());
 
     auto cfg = M5.config();
-    cfg.internal_spk = false; // 禁用内部扬声器功放与 I2S 音频任务，消除音频芯片静态功耗
+    cfg.internal_spk = true; // 启用内部扬声器功放，支持阿波罗 Quindar Tone 与空间下行信标音
     cfg.internal_mic = false; // 禁用麦克风电路
     M5Cardputer.begin(cfg, true);
     SpaceAudio::begin();
     SantaTracker::init();
     I18N::begin();
+    SpaceWeatherManager::getInstance().begin();
     M5Cardputer.Display.setBrightness(currentBrightness);
     
     earth_renderer = new EarthRenderer(&M5Cardputer.Display);
@@ -3649,6 +3654,16 @@ void loop() {
         bool justT = currT && !lastT;
         bool justP = currP && !lastP;
         bool justB = currB && !lastB;
+        // 加减键 (=/+ 与 -/_) 独立边沿检测：不能依赖 Keyboard.isChange()，
+        // 因为该函数会消费变化标志，离散按键入口处已调用过一次，后续再调用恒为 false
+        static bool s_lastPlusKey = false;
+        static bool s_lastMinusKey = false;
+        bool currPlusKey = M5Cardputer.Keyboard.isKeyPressed('=') || M5Cardputer.Keyboard.isKeyPressed('+');
+        bool currMinusKey = M5Cardputer.Keyboard.isKeyPressed('-') || M5Cardputer.Keyboard.isKeyPressed('_');
+        bool justPlus = currPlusKey && !s_lastPlusKey;
+        bool justMinus = currMinusKey && !s_lastMinusKey;
+        s_lastPlusKey = currPlusKey;
+        s_lastMinusKey = currMinusKey;
         bool hasAnyKeyJustPressed = justSemi || justDot || justComma || justSlash || justO || justV || justEnter || justBack || justEsc || justTick || justBracketL || justBracketR || justC || justR || justLongR || justW || justLongW || justS || justH || justG || justY || justN || justD || justF || justA || justTab || justShift || justL || justSpace || justM || justCtrl || justT || justP || justB;
 
         // 礼物投递横幅：用户按任意键后消失
@@ -3925,6 +3940,32 @@ void loop() {
             servo_test_view.handleContinuousInput();
         }
 
+        // 3D 预览卡片：每帧连续处理方向键/加减键，支持长按（按帧时长积分，帧率无关）
+        // 打开预览所用的 +/- 键需先松开，避免打开瞬间继续缩放
+        {
+            static bool s_inspectZoomArmed = false;
+            static bool s_inspectWasOpen = false;
+            bool inspectOpen = (appState == STATE_SAT_SELECT) && sat_select_view.is3DInspectOpen();
+            if (inspectOpen && !s_inspectWasOpen) s_inspectZoomArmed = false;
+            s_inspectWasOpen = inspectOpen;
+            if (inspectOpen) {
+                if (!currPlusKey && !currMinusKey) s_inspectZoomArmed = true;
+                const float yawRate = 150.0f;   // 度/秒 (左右大范围旋转)
+                const float pitchRate = 120.0f; // 度/秒 (上下大范围旋转)
+                const float zoomRate = 1.4f;    // 倍率/秒
+                float dYaw = 0.0f, dPitch = 0.0f;
+                if (currSemi)  dPitch -= pitchRate * renderFrameDt;
+                if (currDot)   dPitch += pitchRate * renderFrameDt;
+                if (currComma) dYaw   -= yawRate * renderFrameDt;
+                if (currSlash) dYaw   += yawRate * renderFrameDt;
+                if (dYaw != 0.0f || dPitch != 0.0f) sat_select_view.rotate3DInspect(dYaw, dPitch);
+                if (s_inspectZoomArmed) {
+                    if (currPlusKey)  sat_select_view.zoom3DInspect(zoomRate * renderFrameDt);
+                    if (currMinusKey) sat_select_view.zoom3DInspect(-zoomRate * renderFrameDt);
+                }
+            }
+        }
+
         // 推荐过境事件列表专属平滑导航控制 (防止点按误触发长按，舒适匀速平滑滚动)
         if (appState == STATE_MAIN && showRecommendations && selectedPassIndex == -1) {
             // 安全边界收缩，防止因树节点收起发生越界
@@ -3987,7 +4028,7 @@ void loop() {
         }
         
         // Handle discrete keyboard input
-        if (hasAnyKeyJustPressed || (M5Cardputer.Keyboard.isChange() && M5Cardputer.Keyboard.isPressed()) || justW) {
+        if (hasAnyKeyJustPressed || justPlus || justMinus || (M5Cardputer.Keyboard.isChange() && M5Cardputer.Keyboard.isPressed()) || justW) {
             if (appState == STATE_MAIN) {
                 if (hasAnyKeyJustPressed && !justSemi && !justDot) {
                     SatFocusDrawer::getInstance().hideImmediately();
@@ -4546,7 +4587,14 @@ void loop() {
                     }
                 }
             } else if (appState == STATE_SAT_SELECT) {
-                if (showListHelp) {
+                if (sat_select_view.is3DInspectOpen()) {
+                    if (justEsc || justBack || justTick) {
+                        sat_select_view.close3DInspect();
+                    } else if (justR || justSpace) {
+                        sat_select_view.reset3DInspect();
+                    }
+                    // 方向键/加减键的长按连续旋转与缩放在每帧连续输入段处理
+                } else if (showListHelp) {
                     if (justH || justEsc || justBack || justEnter || justTick) {
                         showListHelp = false;
                     }
@@ -5015,6 +5063,14 @@ void loop() {
                                     downloadErrorMsg = "";
                                 }
                             }
+                        } else if ((justPlus || justMinus) && realIdx >= 0 && realIdx < NUM_SATELLITES) {
+                            lockSatMutex();
+                            String sName = g_satellites[realIdx].name;
+                            int sIcon = (int)g_satellites[realIdx].iconType;
+                            uint16_t sCol = g_satellites[realIdx].color;
+                            unlockSatMutex();
+                            SpaceAudio::stop();
+                            sat_select_view.open3DInspect(sName, sIcon, sCol);
                         } else if (justD && realIdx >= NUM_BUILTIN_SATELLITES && realIdx < NUM_SATELLITES) {
                             SpaceAudio::stop();
                             deleteConfirmIndex = realIdx;
@@ -5434,12 +5490,22 @@ void loop() {
         ObserverFrame obsFrame;
         CoordTransform::initObserverFrame(baseUserLat, baseUserLon, baseUserAlt * 0.001, obsFrame);
 
-        auto checkEarthShadowEcef = [&](float ex, float ey, float ez) -> bool {
-            if (!sun_calc) return false;
+        auto computeEarthShadowFactorEcef = [&](float ex, float ey, float ez) -> float {
+            if (!sun_calc) return 0.0f;
             float rDotS = ex * sunEx + ey * sunEy + ez * sunEz;
-            if (rDotS >= 0.0f) return false;
+            if (rDotS >= 0.0f) return 0.0f;
             float rSq = ex * ex + ey * ey + ez * ez;
-            return (rSq - rDotS * rDotS) < (6371.0f * 6371.0f);
+            float distAxisSq = rSq - rDotS * rDotS;
+            // NASA 半影区模型 (Penumbra): 本影 R_umbra=6330km, 外半影 R_penumbra=6410km
+            const float rUmbraSq = 40068900.0f;    // 6330^2
+            const float rPenumbraSq = 41088100.0f; // 6410^2
+            if (distAxisSq <= rUmbraSq) return 1.0f;
+            if (distAxisSq >= rPenumbraSq) return 0.0f;
+            return 1.0f - (distAxisSq - rUmbraSq) / (rPenumbraSq - rUmbraSq);
+        };
+
+        auto checkEarthShadowEcef = [&](float ex, float ey, float ez) -> bool {
+            return computeEarthShadowFactorEcef(ex, ey, ez) >= 0.5f;
         };
 
         auto computeApparentElFast = [&](float ex, float ey, float ez) -> float {
@@ -5530,6 +5596,7 @@ void loop() {
                             data.gmstRad = current_gmst;
                             data.color = TFT_CYAN;
                             data.isVisible = g_repSatCache.isVisible;
+                            data.shadowFactor = computeEarthShadowFactorEcef(g_repSatCache.prop.ecefX, g_repSatCache.prop.ecefY, g_repSatCache.prop.ecefZ);
                             data.isRadioTransmitting = false;
                             data.isRecentLaunchBatch = true;
                             data.totalSatellitesInBatch = item.satelliteCount;
@@ -5595,6 +5662,7 @@ void loop() {
                             data.gmstRad = current_gmst;
                             data.color = TFT_CYAN;
                             data.isVisible = item.cache.isVisible;
+                            data.shadowFactor = computeEarthShadowFactorEcef(item.cache.prop.ecefX, item.cache.prop.ecefY, item.cache.prop.ecefZ);
                             data.isRadioTransmitting = false;
                             data.isRecentLaunchBatch = true;
                             data.totalSatellitesInBatch = item.satelliteCount;
@@ -5840,6 +5908,7 @@ void loop() {
                 data.gmstRad = current_gmst;
                 data.color = s.color;
                 data.isVisible = g_satCaches[i].isVisible;
+                data.shadowFactor = computeEarthShadowFactorEcef(g_satCaches[i].prop.ecefX, g_satCaches[i].prop.ecefY, g_satCaches[i].prop.ecefZ);
                 data.isRadioTransmitting = g_satCaches[i].isRadioPassing;
                 data.isSelected = (isSatViewMode && (focusSatIndex == i));
                 data.opsStatus = s.opsStatus;

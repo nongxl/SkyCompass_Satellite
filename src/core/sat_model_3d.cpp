@@ -46,16 +46,69 @@ namespace {
 }
 
 SatModelId SatModel3DRenderer::resolveModelId(const char* satName, int iconType) {
-    (void)iconType;
-    if (!satName) return SAT_MODEL_NONE;
-    if (strContainsIgnoreCase(satName, "ISS") || strContainsIgnoreCase(satName, "ZARYA")) {
-        return SAT_MODEL_ISS;
+    if (satName) {
+        if (strContainsIgnoreCase(satName, "ISS") || strContainsIgnoreCase(satName, "ZARYA")) {
+            return SAT_MODEL_ISS;
+        }
+        if (strContainsIgnoreCase(satName, "TIANGONG") || strContainsIgnoreCase(satName, "CSS") ||
+            strContainsIgnoreCase(satName, "TIANHE")) {
+            return SAT_MODEL_TIANGONG;
+        }
+        if (strContainsIgnoreCase(satName, "JWST") || strContainsIgnoreCase(satName, "WEBB")) {
+            return SAT_MODEL_JWST;
+        }
+        if (strContainsIgnoreCase(satName, "BLUEWALKER")) {
+            return SAT_MODEL_BLUEWALKER3;
+        }
+        if (strContainsIgnoreCase(satName, "DFH-1") || strContainsIgnoreCase(satName, "DONG FANG HONG")) {
+            return SAT_MODEL_DFH1;
+        }
+        if (strContainsIgnoreCase(satName, "ROMAN") || strContainsIgnoreCase(satName, "NGRST") ||
+            strContainsIgnoreCase(satName, "WFIRST")) {
+            return SAT_MODEL_ROMAN;
+        }
+        if (strContainsIgnoreCase(satName, "GAIA")) {
+            return SAT_MODEL_GAIA;
+        }
+        if (strContainsIgnoreCase(satName, "IRIDIUM")) {
+            return SAT_MODEL_IRIDIUM;
+        }
+        if (strContainsIgnoreCase(satName, "ENVISAT")) {
+            return SAT_MODEL_ENVISAT;
+        }
+        if (strContainsIgnoreCase(satName, "HERSCHEL")) {
+            return SAT_MODEL_HERSCHEL;
+        }
+        if (strContainsIgnoreCase(satName, "SENTINEL-1") || strContainsIgnoreCase(satName, "SENTINEL 1")) {
+            return SAT_MODEL_SENTINEL1;
+        }
+        if (strContainsIgnoreCase(satName, "FENGYUN-4") || strContainsIgnoreCase(satName, "FY-4")) {
+            return SAT_MODEL_FENGYUN4;
+        }
+        if (strContainsIgnoreCase(satName, "SWIFT")) {
+            return SAT_MODEL_SWIFT;
+        }
+        if (strContainsIgnoreCase(satName, "HERA")) {
+            return SAT_MODEL_HERA;
+        }
     }
-    if (strContainsIgnoreCase(satName, "TIANGONG") || strContainsIgnoreCase(satName, "CSS") ||
-        strContainsIgnoreCase(satName, "TIANHE")) {
-        return SAT_MODEL_TIANGONG;
+    switch (iconType) {
+        case 0:  return SAT_MODEL_COMMUNICATION; // ICON_SATELLITE
+        case 1:  return SAT_MODEL_ISS;           // ICON_STATION
+        case 2:  return SAT_MODEL_TELESCOPE;     // ICON_TELESCOPE
+        case 3:  return SAT_MODEL_DEEPSPACE;     // ICON_DEEPSPACE
+        case 4:  return SAT_MODEL_ROCKET;        // ICON_ROCKET
+        case 5:  return SAT_MODEL_DFH1;          // ICON_DFH1
+        case 6:  return SAT_MODEL_BLUEWALKER3;   // ICON_BLUEWALKER3
+        case 7:  return SAT_MODEL_WEATHER;       // ICON_WEATHER
+        case 8:  return SAT_MODEL_NAVIGATION;    // ICON_NAVIGATION
+        case 9:  return SAT_MODEL_COMMUNICATION; // ICON_COMMUNICATION
+        case 10: return SAT_MODEL_DEBRIS;        // ICON_DEBRIS
+        case 11: return SAT_MODEL_SPACEPLANE;    // ICON_SPACEPLANE
+        case 12: return SAT_MODEL_SOLAR_PROBE;   // ICON_SOLAR_PROBE
+        case 14: return SAT_MODEL_LANDER;        // ICON_LANDER
+        default: return SAT_MODEL_COMMUNICATION; // 兜底通用卫星
     }
-    return SAT_MODEL_NONE;
 }
 
 void SatModel3DRenderer::drawModel(
@@ -76,8 +129,30 @@ void SatModel3DRenderer::drawModel(
 
     const SatModel3DDef* def = nullptr;
     switch (modelId) {
-        case SAT_MODEL_ISS:      def = &MODEL_ISS_DEF; break;
-        case SAT_MODEL_TIANGONG: def = &MODEL_TIANGONG_DEF; break;
+        case SAT_MODEL_ISS:           def = &MODEL_ISS_DEF; break;
+        case SAT_MODEL_TIANGONG:      def = &MODEL_TIANGONG_DEF; break;
+        case SAT_MODEL_TELESCOPE:     def = &MODEL_TELESCOPE_DEF; break;
+        case SAT_MODEL_JWST:          def = &MODEL_JWST_DEF; break;
+        case SAT_MODEL_DEEPSPACE:     def = &MODEL_DEEPSPACE_DEF; break;
+        case SAT_MODEL_ROCKET:        def = &MODEL_ROCKET_DEF; break;
+        case SAT_MODEL_DFH1:          def = &MODEL_DFH1_DEF; break;
+        case SAT_MODEL_BLUEWALKER3:   def = &MODEL_BLUEWALKER3_DEF; break;
+        case SAT_MODEL_WEATHER:       def = &MODEL_WEATHER_DEF; break;
+        case SAT_MODEL_NAVIGATION:    def = &MODEL_NAVIGATION_DEF; break;
+        case SAT_MODEL_COMMUNICATION: def = &MODEL_COMMUNICATION_DEF; break;
+        case SAT_MODEL_DEBRIS:        def = &MODEL_DEBRIS_DEF; break;
+        case SAT_MODEL_SPACEPLANE:    def = &MODEL_SPACEPLANE_DEF; break;
+        case SAT_MODEL_SOLAR_PROBE:   def = &MODEL_SOLAR_PROBE_DEF; break;
+        case SAT_MODEL_LANDER:        def = &MODEL_LANDER_DEF; break;
+        case SAT_MODEL_ROMAN:         def = &MODEL_ROMAN_DEF; break;
+        case SAT_MODEL_GAIA:          def = &MODEL_GAIA_DEF; break;
+        case SAT_MODEL_IRIDIUM:       def = &MODEL_IRIDIUM_DEF; break;
+        case SAT_MODEL_ENVISAT:       def = &MODEL_ENVISAT_DEF; break;
+        case SAT_MODEL_HERSCHEL:      def = &MODEL_HERSCHEL_DEF; break;
+        case SAT_MODEL_SENTINEL1:     def = &MODEL_SENTINEL1_DEF; break;
+        case SAT_MODEL_FENGYUN4:      def = &MODEL_FENGYUN4_DEF; break;
+        case SAT_MODEL_SWIFT:         def = &MODEL_SWIFT_DEF; break;
+        case SAT_MODEL_HERA:          def = &MODEL_HERA_DEF; break;
         default: return;
     }
 

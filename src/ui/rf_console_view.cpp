@@ -5,6 +5,7 @@
 #include "../core/position_manager.h"
 #include "../core/earth_renderer.h"
 #include "../core/space_audio.h"
+#include "../core/space_weather_manager.h"
 
 extern PositionManager* pos_manager;
 extern double baseUserLat;
@@ -283,6 +284,7 @@ void RfConsoleView::handleKeys(bool justSemi, bool justDot, bool justEnter, bool
         addRssiSample(-92.0f);
         addRssiSample(-68.0f);
         addRssiSample(-88.0f);
+        SpaceAudio::playQuindar(); // NASA 阿波罗经典 Quindar Tone 测试包提示音
         return;
     }
 
@@ -558,6 +560,20 @@ void RfConsoleView::draw(LGFX_Sprite* canvas, int width, int height) {
         canvas->clearClipRect();
     }
 
+    // 顶部中间显示空间天气地磁指数 (Kp 指数与 HAM 通联电离层预警)
+    float kpVal = SpaceWeatherManager::getInstance().getKp();
+    const char* stormLvl = SpaceWeatherManager::getInstance().getStormStatusStr();
+    uint16_t kpCol = SpaceWeatherManager::getInstance().getStormStatusColor();
+    char kpBuf[24];
+    if (kpVal >= 5.0f) {
+        snprintf(kpBuf, sizeof(kpBuf), "Kp:%.1f %s", kpVal, stormLvl);
+    } else {
+        snprintf(kpBuf, sizeof(kpBuf), "Kp:%.1f", kpVal);
+    }
+    canvas->setTextDatum(TC_DATUM);
+    canvas->setTextColor(kpCol, 0x10A2);
+    canvas->drawString(kpBuf, 138, 3);
+
     // 右上角包数与 CRC 质量统计 (例如: 1 PKT OK:1 E:0)
     canvas->setTextDatum(TR_DATUM);
     canvas->setTextColor(0xFFFF, 0x10A2);
@@ -782,6 +798,7 @@ void RfConsoleView::draw(LGFX_Sprite* canvas, int width, int height) {
             size_t currentTotalPackets = rm.getTotalPacketsCount();
             if (s_lastTotalPackets != 0 && currentTotalPackets > s_lastTotalPackets) {
                 s_rfCursorY.shift(-3.5f); // 新包挤入顶部微震颤冲量
+                SpaceAudio::playQuindar(); // NASA 阿波罗经典 Quindar Tone 抓包提示音
             }
             s_lastTotalPackets = currentTotalPackets;
 
