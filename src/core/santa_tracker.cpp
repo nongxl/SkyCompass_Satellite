@@ -116,22 +116,34 @@ void SantaTracker::update(double continuousSimTime, double userLat, double userL
             double dist = calculateHaversineKm(s_telemetry.lat, s_telemetry.lon, userLat, userLon);
             s_telemetry.distToUserKm = (float)dist;
 
-            // 触发阈值 800km：接近时触发
-            if (dist <= 800.0) {
-                if (!s_isDelivering && (s_deliveredYear != s_simYear || s_deliveryArmed)) {
+            // 仅在与用户坐标最匹配的单个航段中，雪橇飞掠用户上空 (dist <= 300km) 且武装有效时触发投递
+            int bestSeg = getBestSegmentForLocation(userLat, userLon);
+
+            struct tm startTm = {0};
+            startTm.tm_year = s_simYear - 1900;
+            startTm.tm_mon = 11; // 12月
+            startTm.tm_mday = 24;
+            startTm.tm_hour = 0;
+            startTm.tm_min = 0;
+            startTm.tm_sec = 0;
+            time_t tStart = mktime(&startTm);
+            double secFromStart = continuousSimTime - (double)tStart;
+            double uProg = secFromStart / (48.0 * 3600.0);
+            int currentSeg = (int)(uProg * 23.0);
+
+            if (currentSeg == bestSeg && dist <= 300.0) {
+                if (!s_isDelivering && s_deliveryArmed && (s_deliveredYear != s_simYear)) {
                     s_deliveredYear = s_simYear;
-                    s_deliveryArmed = false;
+                    s_deliveryArmed = false; // 触发后立即解除武装，一次圣诞巡游仅投递一次！
                     s_deliveredUserLat = (float)userLat;
                     s_deliveredUserLon = (float)userLon;
                     s_deliveryAnimStartMs = millis();
                     s_isDelivering = true;
                     s_hasDeliveredPresent = true;
-                    s_showDeliveryBanner = true;
+                    s_showDeliveryBanner = false; // 降落伞刚出舱，不弹横幅，待着陆炸开礼花时再升起
                 }
-            } else if (dist > 1200.0) {
-                // 飞离 1200km 之外，重新准备好下一次飞经触发，便于测试
-                s_deliveryArmed = true;
             }
+            // 彻底禁止飞离后自动重新武装，杜绝时间机器快进时的循环投递
         } else {
             s_telemetry.distToUserKm = 99999.0f;
         }
@@ -139,12 +151,47 @@ void SantaTracker::update(double continuousSimTime, double userLat, double userL
         s_telemetry.distToUserKm = 99999.0f;
     }
 
-    // 投递动画持续 6.5 秒后自动平滑结束
+    // 投递动画持续更新：着陆触发横幅，6.5 秒后自动平滑结束动画
     if (s_isDelivering) {
-        if (millis() - s_deliveryAnimStartMs >= 6500) {
+        uint32_t elapsed = millis() - s_deliveryAnimStartMs;
+        float prog = (float)elapsed / 4500.0f;
+        // 当降落伞落地触地炸开地表金色礼花时 (prog >= 0.90f)，正式升起庆贺横幅
+        if (prog >= 0.90f && !s_showDeliveryBanner) {
+            s_showDeliveryBanner = true;
+        }
+        if (elapsed >= 6500) {
             s_isDelivering = false;
         }
     }
+}
+
+int SantaTracker::getBestSegmentForLocation(double userLat, double userLon) {
+    int bestSegIdx = 5; // 默认段 (中国区)
+    double minDist = 1e9;
+    for (int i = 0; i < 23; i++) {
+        const Waypoint& p1 = s_globalWaypoints[i];
+        const Waypoint& p2 = s_globalWaypoints[i + 1];
+
+        // 航段中点 (处理经度大圆跨越)
+        float midLat = (p1.lat + p2.lat) * 0.5f;
+        float dLon = p2.lon - p1.lon;
+        if (dLon > 180.0f) dLon -= 360.0f;
+        if (dLon < -180.0f) dLon += 360.0f;
+        float midLon = p1.lon + dLon * 0.5f;
+        if (midLon > 180.0f) midLon -= 360.0f;
+        if (midLon < -180.0f) midLon += 360.0f;
+
+        double dMid = calculateHaversineKm(midLat, midLon, userLat, userLon);
+        double d1 = calculateHaversineKm(p1.lat, p1.lon, userLat, userLon);
+        double d2 = calculateHaversineKm(p2.lat, p2.lon, userLat, userLon);
+        double segDist = dMid * 0.6 + min(d1, d2) * 0.4;
+
+        if (segDist < minDist) {
+            minDist = segDist;
+            bestSegIdx = i;
+        }
+    }
+    return bestSegIdx;
 }
 
 void SantaTracker::computeInterpolatedPosition(double continuousSimTime, double userLat, double userLon, bool userValid) {
@@ -172,29 +219,24 @@ void SantaTracker::computeInterpolatedPosition(double continuousSimTime, double 
 
     Waypoint wp1 = s_globalWaypoints[segIdx];
     Waypoint wp2 = s_globalWaypoints[segIdx + 1];
+    float interpT = localT;
 
-    // 若用户定位有效，动态将用户坐标织入经度最为接近的航段中，确保雪橇飞经用户头顶并送达礼物
+    // 若用户定位有效，仅在与用户最近的【单个唯一航段】中平滑引入用户坐标
+    // 前半段 (localT < 0.5)：从 wp1 飞向用户
+    // 后半段 (localT >= 0.5)：从用户飞向 wp2
+    // 在 localT = 0.5 时精准飞经用户正上方，其余 22 个航段完全保持既定全球路线
     if (userValid && userLat <= 90.0) {
-        float userNormLon = (float)userLon;
-
-        // 计算用户与该航段两个端点的大圆经度差
-        float dLon1 = fabs(wp1.lon - userNormLon);
-        if (dLon1 > 180.0f) dLon1 = 360.0f - dLon1;
-        float dLon2 = fabs(wp2.lon - userNormLon);
-        if (dLon2 > 180.0f) dLon2 = 360.0f - dLon2;
-
-        // 航段中点经度差 (判定该航段是否为全球巡航中经过用户的最佳航段)
-        float midLon = (wp1.lon + wp2.lon) * 0.5f;
-        float dMidLon = fabs(midLon - userNormLon);
-        if (dMidLon > 180.0f) dMidLon = 360.0f - dMidLon;
-
-        if (dMidLon < 35.0f || (dLon1 < 45.0f && dLon2 < 45.0f)) {
-            // 平滑将航段中段拉向用户坐标 (使用钟形曲线在航段中点 t=0.5 处 100% 汇聚到用户上空)
-            float bellWeight = sinf(localT * (float)M_PI);
-            wp1.lat = wp1.lat * (1.0f - bellWeight) + (float)userLat * bellWeight;
-            wp1.lon = wp1.lon * (1.0f - bellWeight) + userNormLon * bellWeight;
-            wp2.lat = wp2.lat * (1.0f - bellWeight) + (float)userLat * bellWeight;
-            wp2.lon = wp2.lon * (1.0f - bellWeight) + userNormLon * bellWeight;
+        int bestSeg = getBestSegmentForLocation(userLat, userLon);
+        if (segIdx == bestSeg) {
+            if (localT < 0.5f) {
+                wp2.lat = (float)userLat;
+                wp2.lon = (float)userLon;
+                interpT = localT * 2.0f;
+            } else {
+                wp1.lat = (float)userLat;
+                wp1.lon = (float)userLon;
+                interpT = (localT - 0.5f) * 2.0f;
+            }
         }
     }
 
@@ -220,15 +262,15 @@ void SantaTracker::computeInterpolatedPosition(double continuousSimTime, double 
 
     float cx, cy, cz;
     if (sinOmega > 1e-4f) {
-        float scale1 = sinf((1.0f - localT) * omega) / sinOmega;
-        float scale2 = sinf(localT * omega) / sinOmega;
+        float scale1 = sinf((1.0f - interpT) * omega) / sinOmega;
+        float scale2 = sinf(interpT * omega) / sinOmega;
         cx = scale1 * x1 + scale2 * x2;
         cy = scale1 * y1 + scale2 * y2;
         cz = scale1 * z1 + scale2 * z2;
     } else {
-        cx = x1 * (1.0f - localT) + x2 * localT;
-        cy = y1 * (1.0f - localT) + y2 * localT;
-        cz = z1 * (1.0f - localT) + z2 * localT;
+        cx = x1 * (1.0f - interpT) + x2 * interpT;
+        cy = y1 * (1.0f - interpT) + y2 * interpT;
+        cz = z1 * (1.0f - interpT) + z2 * interpT;
     }
 
     float norm = sqrtf(cx * cx + cy * cy + cz * cz);
@@ -269,6 +311,45 @@ float SantaTracker::getDeliveryProgress() {
     uint32_t elapsed = millis() - s_deliveryAnimStartMs;
     float prog = (float)elapsed / 4500.0f;
     return (prog > 1.0f) ? 1.0f : prog;
+}
+
+time_t SantaTracker::getFlybyTimeForLocation(double userLat, double userLon) {
+    time_t nowSec = time(nullptr);
+    struct tm t;
+    gmtime_r(&nowSec, &t);
+    int currentYear = t.tm_year + 1900;
+    if (currentYear < 2024) currentYear = 2026;
+
+    int bestSegIdx = getBestSegmentForLocation(userLat, userLon);
+
+    // 航段前半段为起点飞向用户，在 localT = 0.5 处正临用户头顶
+    // 设置跳转时刻为飞抵头顶前约 15 秒，让用户完整观赏雪橇迎面飞来、投弹、伞降及地表开花的完整过程
+    double totalSec = 48.0 * 3600.0;
+    double secPerSeg = totalSec / 23.0; // 约 7513 秒
+    double leadSec = 15.0; // 提前 15 秒
+    double segProgTarget = (double)bestSegIdx + 0.5 - (leadSec / secPerSeg);
+    if (segProgTarget < 0.0) segProgTarget = 0.0;
+
+    double targetSecFromStart = (segProgTarget / 23.0) * totalSec;
+
+    struct tm startTm = {0};
+    startTm.tm_year = currentYear - 1900;
+    startTm.tm_mon = 11; // 12月
+    startTm.tm_mday = 24;
+    startTm.tm_hour = 0;
+    startTm.tm_min = 0;
+    startTm.tm_sec = 0;
+    time_t tStart = mktime(&startTm);
+
+    return tStart + (time_t)targetSecFromStart;
+}
+
+void SantaTracker::armDeliveryForTest() {
+    s_deliveryArmed = true;
+    s_isDelivering = false;
+    s_showDeliveryBanner = false;
+    s_hasDeliveredPresent = false;
+    s_deliveredYear = 0;
 }
 
 namespace {

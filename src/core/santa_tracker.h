@@ -48,6 +48,9 @@ public:
     static float getDeliveryProgress(); // 0.0f ~ 1.0f
     static bool isDeliveryBannerActive();
     static void dismissDeliveryBanner();
+    static int getBestSegmentForLocation(double userLat, double userLon);
+    static time_t getFlybyTimeForLocation(double userLat, double userLon);
+    static void armDeliveryForTest();
 
     /**
      * @brief 在 3D 地球仪北极区域绘制低多边形立体冰雪层与母港建筑群

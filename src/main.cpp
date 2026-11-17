@@ -4077,29 +4077,20 @@ void loop() {
                     }
                 } else if (justLongR) {
                     if (!showRecommendations && !showHelp) {
-                        time_t nowSec = current_unix;
-                        struct tm tmStruct;
-                        gmtime_r(&nowSec, &tmStruct);
-                        tmStruct.tm_mon = 11; // 12月 (0-11)
-                        tmStruct.tm_mday = 24; // 24日
-                        tmStruct.tm_hour = 20; // 20:00:00
-                        tmStruct.tm_min = 0;
-                        tmStruct.tm_sec = 0;
-                        time_t targetDec24 = mktime(&tmStruct);
+                        // 动态计算圣诞老人飞临当前用户上空前约 25 秒的精确时刻，确保直击空投礼物全过程
+                        time_t targetDec24 = SantaTracker::getFlybyTimeForLocation(baseUserLat, baseUserLon);
                         timeMachineOffset = (int32_t)(targetDec24 - current_unix);
                         g_smoothTimeMachineOffset.jump((float)timeMachineOffset);
                         lastTimeAdjustMillis = millis();
+
+                        // 重新武装礼物投递状态（供快速测试通道重复演示）
+                        SantaTracker::armDeliveryForTest();
 
                         // 开启 Sat View 锁定圣诞老人
                         g_santaFocusMode = true;
                         isSatViewMode = true;
                         isCameraTransitioning = true;
                         targetZoom = 1.35f;
-
-                        // 蜂鸣器发出欢快短鸣
-                        M5Cardputer.Speaker.tone(1318, 120);
-                        delay(120);
-                        M5Cardputer.Speaker.tone(1568, 180);
                     }
                 } else if (justR) {
                     if (!showRecommendations && !showHelp) {
@@ -5216,8 +5207,9 @@ void loop() {
         const float cosGmst = cosf((float)current_gmst);
         const float sinGmst = sinf((float)current_gmst);
 
-        // 圣诞彩蛋任务驱动 (基于连续模拟时间)
-        SantaTracker::update(continuousSimTime, baseUserLat, baseUserLon, (pos_manager && pos_manager->hasValidPosition()));
+        // 圣诞彩蛋任务驱动 (基于连续模拟时间，只要用户地面坐标在合法区间即判定为有效)
+        bool isUserPosValid = (baseUserLat <= 90.0 && baseUserLat >= -90.0 && (baseUserLat != 0.0 || baseUserLon != 0.0));
+        SantaTracker::update(continuousSimTime, baseUserLat, baseUserLon, isUserPosValid);
         // 若模拟时间离开 12 月，雷达色彩模式自动退回正常模式
         if (!SantaTracker::isDecember() && earth_renderer->getVisualMode() == 2) {
             earth_renderer->setVisualMode(0);
