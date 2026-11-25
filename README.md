@@ -197,6 +197,16 @@ pio run -t upload
 
 ---
 
+## 赞助与支持
+
+如果本项目对你的学习、开发或观星巡天有所帮助，并且你希望支持本项目继续开源、长久维护与积极开发新功能，欢迎请作者吃顿肯德基 🍗 🍟！非常感谢大家的支持与鼓励！
+
+| 支付宝 (Alipay) | 微信支付 (WeChat Pay) |
+| :---: | :---: |
+| <img src="docs/images/sponsor_alipay.jpg" width="220" alt="支付宝赞助" /> | <img src="docs/images/sponsor_wechat.png" width="220" alt="微信赞助" /> |
+
+---
+
 ## 许可证
 
 本项目采用 [GNU General Public License v3.0 (GPLv3)](LICENSE) 开源许可证。
